@@ -2,11 +2,11 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { APIError, BetaFallbackState } from "@anthropic-ai/sdk";
 import type { AnthropicBedrockMantle } from "@anthropic-ai/bedrock-sdk";
 import type { Config } from "./config.js";
-import { recordUsage, spentToday, fmtUsd } from "./cost.js";
+import { recordUsage, spentToday, formatUsd } from "./cost.js";
 import { EXPLORE_SYSTEM, PLAN_MODE_NOTE } from "./prompts.js";
 import {
-  TOOL_DEFS,
-  SCHEMAS,
+  TOOL_DEFINITIONS,
+  TOOL_INPUT_SCHEMAS,
   READ_ONLY_TOOLS,
   ToolError,
   confine,
@@ -18,7 +18,7 @@ import {
   search,
   writeFile,
 } from "./tools.js";
-import { color, ensureNewline, line, out } from "./ui.js";
+import { color, ensureNewline, print, printLine } from "./ui.js";
 import path from "node:path";
 
 type MessageParam = Anthropic.Beta.BetaMessageParam;
@@ -67,16 +67,16 @@ export class Agent {
   }
 
   private checkBudget() {
-    const cap = this.config.dailyBudgetUsd;
-    if (cap == null) return;
+    const dailyBudget = this.config.dailyBudgetUsd;
+    if (dailyBudget == null) return;
     const spent = spentToday();
-    if (spent >= cap) {
+    if (spent >= dailyBudget) {
       if (this.config.budgetMode === "stop") {
         throw new BudgetExceededError(
-          `Daily budget of ${fmtUsd(cap)} reached (spent ${fmtUsd(spent)} today). Raise it with /budget <amount> or /budget off.`,
+          `Daily budget of ${formatUsd(dailyBudget)} reached (spent ${formatUsd(spent)} today). Raise it with /budget <amount> or /budget off.`,
         );
       }
-      line(color.yellow(`⚠ Daily budget of ${fmtUsd(cap)} reached (spent ${fmtUsd(spent)} today).`));
+      printLine(color.yellow(`⚠ Daily budget of ${formatUsd(dailyBudget)} reached (spent ${formatUsd(spent)} today).`));
     }
   }
 
@@ -92,22 +92,22 @@ export class Agent {
         this.messages.push({ role: "assistant", content: message.content as Anthropic.Beta.BetaContentBlockParam[] });
 
         if (message.stop_reason === "refusal") {
-          line(color.red("\nThe model declined this request."));
+          printLine(color.red("\nThe model declined this request."));
           return;
         }
         if (message.stop_reason === "pause_turn" || message.stop_reason === "compaction") continue;
 
-        const toolUses = message.content.filter((b): b is ToolUse => b.type === "tool_use");
+        const toolUses = message.content.filter((block): block is ToolUse => block.type === "tool_use");
         if (toolUses.length === 0) {
-          if (message.stop_reason === "max_tokens") line(color.yellow("\n[Reply hit the max_tokens limit.]"));
+          if (message.stop_reason === "max_tokens") printLine(color.yellow("\n[Reply hit the max_tokens limit.]"));
           return;
         }
         if (message.stop_reason === "max_tokens") {
           this.messages.push({
             role: "user",
-            content: toolUses.map((t) => ({
+            content: toolUses.map((toolUse) => ({
               type: "tool_result" as const,
-              tool_use_id: t.id,
+              tool_use_id: toolUse.id,
               is_error: true,
               content: "Your output hit max_tokens and this tool call was cut off. Split the work into smaller steps.",
             })),
@@ -118,7 +118,7 @@ export class Agent {
         this.messages.push({ role: "user", content: results });
         if (this.abort.signal.aborted) return;
       }
-      line(color.yellow(`\n[Stopped after ${MAX_TURN_STEPS} steps. Say "continue" to keep going.]`));
+      printLine(color.yellow(`\n[Stopped after ${MAX_TURN_STEPS} steps. Say "continue" to keep going.]`));
     } finally {
       this.abort = null;
     }
@@ -133,7 +133,7 @@ export class Agent {
           model: this.config.model,
           max_tokens: this.config.maxTokens,
           system: [{ type: "text", text: this.system }],
-          tools: TOOL_DEFS,
+          tools: TOOL_DEFINITIONS,
           messages: this.messages,
           thinking: { type: "adaptive", display: "summarized" },
           output_config: { effort: this.config.effort },
@@ -146,27 +146,27 @@ export class Agent {
 
       let inThinking = false;
       let printedText = false;
-      stream.on("streamEvent", (ev) => {
-        if (ev.type === "content_block_start") {
-          const b = ev.content_block;
-          if (b.type === "thinking") {
+      stream.on("streamEvent", (event) => {
+        if (event.type === "content_block_start") {
+          const block = event.content_block;
+          if (block.type === "thinking") {
             inThinking = true;
-            out(color.dim("\n✻ "));
-          } else if (b.type === "text") {
-            if (inThinking || printedText) out("\n");
+            print(color.dim("\n✻ "));
+          } else if (block.type === "text") {
+            if (inThinking || printedText) print("\n");
             inThinking = false;
-          } else if (b.type === "tool_use") {
+          } else if (block.type === "tool_use") {
             inThinking = false;
-          } else if (b.type === "compaction") {
-            line(color.dim("\n[Compacting earlier conversation to save tokens...]"));
-          } else if (b.type === "fallback") {
-            line(color.yellow(`\n[Main model declined; continuing on ${b.to.model}]`));
+          } else if (block.type === "compaction") {
+            printLine(color.dim("\n[Compacting earlier conversation to save tokens...]"));
+          } else if (block.type === "fallback") {
+            printLine(color.yellow(`\n[Main model declined; continuing on ${block.to.model}]`));
           }
-        } else if (ev.type === "content_block_delta") {
-          if (ev.delta.type === "thinking_delta") out(color.dim(ev.delta.thinking));
-          else if (ev.delta.type === "text_delta") {
+        } else if (event.type === "content_block_delta") {
+          if (event.delta.type === "thinking_delta") print(color.dim(event.delta.thinking));
+          else if (event.delta.type === "text_delta") {
             printedText = true;
-            out(ev.delta.text);
+            print(event.delta.text);
           }
         }
       });
@@ -175,21 +175,21 @@ export class Agent {
       try {
         message = await stream.finalMessage();
         jsonRetries = 0;
-      } catch (err) {
+      } catch (error) {
         if (signal.aborted) {
-          line(color.yellow("\n[Interrupted]"));
+          printLine(color.yellow("\n[Interrupted]"));
           return null;
         }
-        if (err instanceof APIError || jsonRetries++ >= 2) throw err;
-        line(color.dim("\n[Tool input could not be parsed or the connection dropped; retrying]"));
+        if (error instanceof APIError || jsonRetries++ >= 2) throw error;
+        printLine(color.dim("\n[Tool input could not be parsed or the connection dropped; retrying]"));
         continue;
       }
       ensureNewline();
 
-      const usd = recordUsage(this.config, this.config.model, message.usage, this.project);
-      this.sessionUsd += usd;
-      const u = message.usage;
-      this.lastInputTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+      const costUsd = recordUsage(this.config, this.config.model, message.usage, this.project);
+      this.sessionUsd += costUsd;
+      const usage = message.usage;
+      this.lastInputTokens = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
       return message;
     }
   }
@@ -197,106 +197,106 @@ export class Agent {
   private async approve(prompt: string, kind: "edit" | "command"): Promise<boolean> {
     if (kind === "edit" && this.config.autoApproveEdits) return true;
     if (kind === "command" && this.config.autoApproveCommands) return true;
-    const ans = (await this.ask(`${prompt}\n${color.bold("Allow?")} [y]es / [n]o / [a]lways this session: `)).trim().toLowerCase();
-    if (ans === "a" || ans === "always") {
+    const answer = (await this.ask(`${prompt}\n${color.bold("Allow?")} [y]es / [n]o / [a]lways this session: `)).trim().toLowerCase();
+    if (answer === "a" || answer === "always") {
       if (kind === "edit") this.config.autoApproveEdits = true;
       else this.config.autoApproveCommands = true;
       return true;
     }
-    return ans === "y" || ans === "yes";
+    return answer === "y" || answer === "yes";
   }
 
-  private async runTools(uses: ToolUse[]): Promise<ToolResult[]> {
+  private async runTools(toolUses: ToolUse[]): Promise<ToolResult[]> {
     const results: ToolResult[] = [];
-    for (const use of uses) {
+    for (const toolUse of toolUses) {
       if (this.abort?.signal.aborted) {
-        results.push({ type: "tool_result", tool_use_id: use.id, is_error: true, content: "Interrupted by the user." });
+        results.push({ type: "tool_result", tool_use_id: toolUse.id, is_error: true, content: "Interrupted by the user." });
         continue;
       }
       try {
-        const content = await this.runTool(use);
-        results.push({ type: "tool_result", tool_use_id: use.id, content });
-      } catch (e) {
-        const msg = e instanceof ToolError ? e.message : `Tool failed: ${(e as Error).message}`;
-        line(color.red(`  ✗ ${msg}`));
-        results.push({ type: "tool_result", tool_use_id: use.id, is_error: true, content: msg });
+        const content = await this.runTool(toolUse);
+        results.push({ type: "tool_result", tool_use_id: toolUse.id, content });
+      } catch (error) {
+        const errorMessage = error instanceof ToolError ? error.message : `Tool failed: ${(error as Error).message}`;
+        printLine(color.red(`  ✗ ${errorMessage}`));
+        results.push({ type: "tool_result", tool_use_id: toolUse.id, is_error: true, content: errorMessage });
       }
     }
     return results;
   }
 
-  private async runTool(use: ToolUse): Promise<string> {
-    const schema = SCHEMAS[use.name];
-    if (!schema) throw new ToolError(`Unknown tool ${use.name}`);
-    const parsed = schema.safeParse(use.input);
+  private async runTool(toolUse: ToolUse): Promise<string> {
+    const schema = TOOL_INPUT_SCHEMAS[toolUse.name];
+    if (!schema) throw new ToolError(`Unknown tool ${toolUse.name}`);
+    const parsed = schema.safeParse(toolUse.input);
     if (!parsed.success) {
-      throw new ToolError(`Invalid input for ${use.name}: ${parsed.error.message}. Raw: ${JSON.stringify(use.input).slice(0, 500)}`);
+      throw new ToolError(`Invalid input for ${toolUse.name}: ${parsed.error.message}. Raw: ${JSON.stringify(toolUse.input).slice(0, 500)}`);
     }
-    const a = parsed.data as any;
+    const input = parsed.data as any;
     const root = this.root;
 
-    if (this.planMode && !READ_ONLY_TOOLS.has(use.name)) {
-      const planPath = use.name === "write_file" ? String(a.path).replace(/\\/g, "/") : "";
-      if (!(use.name === "write_file" && planPath.startsWith("plans/"))) {
+    if (this.planMode && !READ_ONLY_TOOLS.has(toolUse.name)) {
+      const planPath = toolUse.name === "write_file" ? String(input.path).replace(/\\/g, "/") : "";
+      if (!(toolUse.name === "write_file" && planPath.startsWith("plans/"))) {
         throw new ToolError("Plan mode is on: only reading and writing the plan under plans/ is allowed.");
       }
     }
 
-    switch (use.name) {
+    switch (toolUse.name) {
       case "read_file":
-        line(color.dim(`  → read ${a.path}${a.offset ? `:${a.offset}` : ""}`));
-        return readFile(root, a.path, a.offset, a.limit);
+        printLine(color.dim(`  → read ${input.path}${input.offset ? `:${input.offset}` : ""}`));
+        return readFile(root, input.path, input.offset, input.limit);
       case "list_files": {
-        line(color.dim(`  → list ${a.path ?? "."}${a.pattern ? ` (${a.pattern})` : ""}`));
-        const files = listFiles(root, a.path, a.pattern);
+        printLine(color.dim(`  → list ${input.path ?? "."}${input.pattern ? ` (${input.pattern})` : ""}`));
+        const files = listFiles(root, input.path, input.pattern);
         return files.length ? files.slice(0, 1000).join("\n") + (files.length > 1000 ? `\n[${files.length - 1000} more]` : "") : "No files.";
       }
       case "search":
-        line(color.dim(`  → search /${a.pattern}/${a.file_pattern ? ` in ${a.file_pattern}` : ""}`));
-        return search(root, a.pattern, a.path, a.file_pattern);
+        printLine(color.dim(`  → search /${input.pattern}/${input.file_pattern ? ` in ${input.file_pattern}` : ""}`));
+        return search(root, input.pattern, input.path, input.file_pattern);
       case "write_file": {
-        confine(root, a.path);
-        const preview = a.content.split("\n").slice(0, 30).join("\n");
-        const more = a.content.split("\n").length > 30 ? color.dim(`\n  ... (${a.content.split("\n").length} lines total)`) : "";
-        const ok = await this.approve(`\n${color.cyan(`✎ Write ${a.path}`)}\n${color.dim(preview)}${more}`, "edit");
-        if (!ok) return "The user declined this write.";
-        const r = writeFile(root, a.path, a.content);
-        line(color.green(`  ✓ ${r}`));
-        return r;
+        confine(root, input.path);
+        const preview = input.content.split("\n").slice(0, 30).join("\n");
+        const more = input.content.split("\n").length > 30 ? color.dim(`\n  ... (${input.content.split("\n").length} lines total)`) : "";
+        const approved = await this.approve(`\n${color.cyan(`✎ Write ${input.path}`)}\n${color.dim(preview)}${more}`, "edit");
+        if (!approved) return "The user declined this write.";
+        const result = writeFile(root, input.path, input.content);
+        printLine(color.green(`  ✓ ${result}`));
+        return result;
       }
       case "edit_file": {
-        confine(root, a.path);
-        const ok = await this.approve(`\n${color.cyan(`✎ Edit ${a.path}`)}\n${colorDiff(editPreview(a.old_string, a.new_string))}`, "edit");
-        if (!ok) return "The user declined this edit.";
-        const r = editFile(root, a.path, a.old_string, a.new_string, a.replace_all);
-        line(color.green(`  ✓ ${r}`));
-        return r;
+        confine(root, input.path);
+        const approved = await this.approve(`\n${color.cyan(`✎ Edit ${input.path}`)}\n${colorDiff(editPreview(input.old_string, input.new_string))}`, "edit");
+        if (!approved) return "The user declined this edit.";
+        const result = editFile(root, input.path, input.old_string, input.new_string, input.replace_all);
+        printLine(color.green(`  ✓ ${result}`));
+        return result;
       }
       case "run_command": {
-        const ok = await this.approve(`\n${color.cyan("$ " + a.command)}`, "command");
-        if (!ok) return "The user declined to run this command.";
-        const r = await runCommand(root, a.command, a.timeout_seconds, this.abort?.signal);
-        const tail = r.split("\n").slice(-8).join("\n");
-        line(color.dim(tail.replace(/^/gm, "  ")));
-        return r;
+        const approved = await this.approve(`\n${color.cyan("$ " + input.command)}`, "command");
+        if (!approved) return "The user declined to run this command.";
+        const result = await runCommand(root, input.command, input.timeout_seconds, this.abort?.signal);
+        const tail = result.split("\n").slice(-8).join("\n");
+        printLine(color.dim(tail.replace(/^/gm, "  ")));
+        return result;
       }
       case "explore":
-        line(color.dim(`  → explore (${this.config.exploreModel.replace("anthropic.", "")}): ${a.question}`));
-        return this.explore(a.question);
+        printLine(color.dim(`  → explore (${this.config.exploreModel.replace("anthropic.", "")}): ${input.question}`));
+        return this.explore(input.question);
     }
-    throw new ToolError(`Unknown tool ${use.name}`);
+    throw new ToolError(`Unknown tool ${toolUse.name}`);
   }
 
   private async explore(question: string): Promise<string> {
-    const tools = TOOL_DEFS.filter((t) => ["read_file", "list_files", "search"].includes(t.name)).map((t) => {
-      const { eager_input_streaming: _e, ...rest } = t;
+    const tools = TOOL_DEFINITIONS.filter((tool) => ["read_file", "list_files", "search"].includes(tool.name)).map((tool) => {
+      const { eager_input_streaming: _eagerInputStreaming, ...rest } = tool;
       return rest;
     });
     const messages: MessageParam[] = [{ role: "user", content: question }];
     let spent = 0;
-    for (let i = 0; i < 25; i++) {
+    for (let step = 0; step < 25; step++) {
       this.checkBudget();
-      const msg = await this.client.beta.messages
+      const message = await this.client.beta.messages
         .stream(
           {
             model: this.config.exploreModel,
@@ -310,30 +310,30 @@ export class Agent {
           { signal: this.abort?.signal },
         )
         .finalMessage();
-      const usd = recordUsage(this.config, this.config.exploreModel, msg.usage, this.project);
-      spent += usd;
-      this.sessionUsd += usd;
-      messages.push({ role: "assistant", content: msg.content as Anthropic.Beta.BetaContentBlockParam[] });
-      const uses = msg.content.filter((b): b is ToolUse => b.type === "tool_use");
-      if (uses.length === 0 || msg.stop_reason === "end_turn") {
-        const text = msg.content
-          .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")
-          .map((b) => b.text)
+      const costUsd = recordUsage(this.config, this.config.exploreModel, message.usage, this.project);
+      spent += costUsd;
+      this.sessionUsd += costUsd;
+      messages.push({ role: "assistant", content: message.content as Anthropic.Beta.BetaContentBlockParam[] });
+      const toolUses = message.content.filter((block): block is ToolUse => block.type === "tool_use");
+      if (toolUses.length === 0 || message.stop_reason === "end_turn") {
+        const text = message.content
+          .filter((block): block is Anthropic.Beta.BetaTextBlock => block.type === "text")
+          .map((block) => block.text)
           .join("\n");
-        line(color.dim(`  ✓ explore done (${fmtUsd(spent)})`));
+        printLine(color.dim(`  ✓ explore done (${formatUsd(spent)})`));
         return text || "(The explorer returned no answer.)";
       }
       const results: ToolResult[] = [];
-      for (const u of uses) {
+      for (const toolUse of toolUses) {
         try {
-          const p = SCHEMAS[u.name].parse(u.input) as Record<string, string | number | undefined>;
+          const input = TOOL_INPUT_SCHEMAS[toolUse.name].parse(toolUse.input) as Record<string, string | number | undefined>;
           let content: string;
-          if (u.name === "read_file") content = readFile(this.root, p.path as string, p.offset as number, p.limit as number);
-          else if (u.name === "list_files") content = listFiles(this.root, p.path as string, p.pattern as string).slice(0, 1000).join("\n") || "No files.";
-          else content = search(this.root, p.pattern as string, p.path as string, p.file_pattern as string);
-          results.push({ type: "tool_result", tool_use_id: u.id, content });
-        } catch (e) {
-          results.push({ type: "tool_result", tool_use_id: u.id, is_error: true, content: (e as Error).message });
+          if (toolUse.name === "read_file") content = readFile(this.root, input.path as string, input.offset as number, input.limit as number);
+          else if (toolUse.name === "list_files") content = listFiles(this.root, input.path as string, input.pattern as string).slice(0, 1000).join("\n") || "No files.";
+          else content = search(this.root, input.pattern as string, input.path as string, input.file_pattern as string);
+          results.push({ type: "tool_result", tool_use_id: toolUse.id, content });
+        } catch (error) {
+          results.push({ type: "tool_result", tool_use_id: toolUse.id, is_error: true, content: (error as Error).message });
         }
       }
       messages.push({ role: "user", content: results });
@@ -342,9 +342,9 @@ export class Agent {
   }
 }
 
-function colorDiff(s: string): string {
-  return s
+function colorDiff(diff: string): string {
+  return diff
     .split("\n")
-    .map((l) => (l.startsWith("- ") ? color.red(l) : l.startsWith("+ ") ? color.green(l) : l))
+    .map((diffLine) => (diffLine.startsWith("- ") ? color.red(diffLine) : diffLine.startsWith("+ ") ? color.green(diffLine) : diffLine))
     .join("\n");
 }

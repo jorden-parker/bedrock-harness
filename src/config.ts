@@ -68,8 +68,8 @@ export function loadConfig(): Config {
   if (fs.existsSync(CONFIG_PATH)) {
     try {
       file = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
-    } catch (e) {
-      throw new Error(`Could not parse ${CONFIG_PATH}: ${(e as Error).message}`);
+    } catch (error) {
+      throw new Error(`Could not parse ${CONFIG_PATH}: ${(error as Error).message}`);
     }
   }
   const config: Config = {
@@ -77,12 +77,12 @@ export function loadConfig(): Config {
     ...file,
     prices: { ...DEFAULT_PRICES, ...(file.prices ?? {}) },
   };
-  const env = process.env;
-  if (env.HARNESS_REGION) config.region = env.HARNESS_REGION;
-  else if (!file.region && env.AWS_REGION) config.region = env.AWS_REGION;
-  if (env.HARNESS_BASE_URL) config.baseURL = env.HARNESS_BASE_URL;
-  if (env.HARNESS_MODEL) config.model = resolveModel(env.HARNESS_MODEL);
-  if (env.HARNESS_DAILY_BUDGET) config.dailyBudgetUsd = Number(env.HARNESS_DAILY_BUDGET);
+  const environment = process.env;
+  if (environment.HARNESS_REGION) config.region = environment.HARNESS_REGION;
+  else if (!file.region && environment.AWS_REGION) config.region = environment.AWS_REGION;
+  if (environment.HARNESS_BASE_URL) config.baseURL = environment.HARNESS_BASE_URL;
+  if (environment.HARNESS_MODEL) config.model = resolveModel(environment.HARNESS_MODEL);
+  if (environment.HARNESS_DAILY_BUDGET) config.dailyBudgetUsd = Number(environment.HARNESS_DAILY_BUDGET);
   return config;
 }
 

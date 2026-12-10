@@ -7,11 +7,11 @@ import type Anthropic from "@anthropic-ai/sdk";
 type Tool = Anthropic.Beta.BetaTool;
 
 const MAX_TOOL_OUTPUT_CHARACTERS = 30_000;
-const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", ".turbo", "coverage", ".cache", ".vercel"]);
+const IGNORED_DIRECTORIES = new Set(["node_modules", ".git", "dist", "build", ".next", ".turbo", "coverage", ".cache", ".vercel"]);
 
 export const READ_ONLY_TOOLS = new Set(["read_file", "list_files", "search", "explore"]);
 
-export const TOOL_DEFS: Tool[] = [
+export const TOOL_DEFINITIONS: Tool[] = [
   {
     name: "read_file",
     description:
@@ -110,7 +110,7 @@ export const TOOL_DEFS: Tool[] = [
   },
 ];
 
-export const SCHEMAS: Record<string, z.ZodTypeAny> = {
+export const TOOL_INPUT_SCHEMAS: Record<string, z.ZodTypeAny> = {
   read_file: z.object({ path: z.string(), offset: z.number().int().optional(), limit: z.number().int().optional() }),
   list_files: z.object({ path: z.string().optional(), pattern: z.string().optional() }),
   search: z.object({ pattern: z.string(), path: z.string().optional(), file_pattern: z.string().optional() }),
@@ -127,111 +127,111 @@ export const SCHEMAS: Record<string, z.ZodTypeAny> = {
 
 export class ToolError extends Error {}
 
-export function confine(root: string, p: string | undefined): string {
-  const target = path.resolve(root, p ?? ".");
-  const rel = path.relative(root, target);
-  if (rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) {
-    throw new ToolError(`Path "${p}" is outside the project root.`);
+export function confine(root: string, relativePath: string | undefined): string {
+  const target = path.resolve(root, relativePath ?? ".");
+  const pathFromRoot = path.relative(root, target);
+  if (pathFromRoot === ".." || pathFromRoot.startsWith(".." + path.sep) || path.isAbsolute(pathFromRoot)) {
+    throw new ToolError(`Path "${relativePath}" is outside the project root.`);
   }
   if (fs.existsSync(target)) {
-    const real = fs.realpathSync(target);
+    const realTarget = fs.realpathSync(target);
     const realRoot = fs.realpathSync(root);
-    const rrel = path.relative(realRoot, real);
-    if (rrel.startsWith("..") || path.isAbsolute(rrel)) throw new ToolError(`Path "${p}" resolves outside the project root.`);
+    const realPathFromRoot = path.relative(realRoot, realTarget);
+    if (realPathFromRoot.startsWith("..") || path.isAbsolute(realPathFromRoot)) throw new ToolError(`Path "${relativePath}" resolves outside the project root.`);
   }
   return target;
 }
 
-function truncate(s: string): string {
-  if (s.length <= MAX_TOOL_OUTPUT_CHARACTERS) return s;
+function truncate(text: string): string {
+  if (text.length <= MAX_TOOL_OUTPUT_CHARACTERS) return text;
   const half = MAX_TOOL_OUTPUT_CHARACTERS / 2;
-  return `${s.slice(0, half)}\n\n... [${s.length - MAX_TOOL_OUTPUT_CHARACTERS} characters omitted] ...\n\n${s.slice(-half)}`;
+  return `${text.slice(0, half)}\n\n... [${text.length - MAX_TOOL_OUTPUT_CHARACTERS} characters omitted] ...\n\n${text.slice(-half)}`;
 }
 
 function globToRegex(glob: string): RegExp {
-  let re = "";
-  for (let i = 0; i < glob.length; i++) {
-    const character = glob[i];
+  let regexSource = "";
+  for (let index = 0; index < glob.length; index++) {
+    const character = glob[index];
     if (character === "*") {
-      if (glob[i + 1] === "*") {
-        re += ".*";
-        i++;
-        if (glob[i + 1] === "/") i++;
-      } else re += "[^/]*";
-    } else if (character === "?") re += "[^/]";
-    else if ("\\^$.|+()[]{}".includes(character)) re += "\\" + character;
-    else re += character;
+      if (glob[index + 1] === "*") {
+        regexSource += ".*";
+        index++;
+        if (glob[index + 1] === "/") index++;
+      } else regexSource += "[^/]*";
+    } else if (character === "?") regexSource += "[^/]";
+    else if ("\\^$.|+()[]{}".includes(character)) regexSource += "\\" + character;
+    else regexSource += character;
   }
-  return glob.includes("/") ? new RegExp(`^${re}$`) : new RegExp(`(^|/)${re}$`);
+  return glob.includes("/") ? new RegExp(`^${regexSource}$`) : new RegExp(`(^|/)${regexSource}$`);
 }
 
-function walk(root: string, dir: string, out: string[], limit = 5000) {
+function walk(root: string, directory: string, files: string[], limit = 5000) {
   let entries: fs.Dirent[];
   try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
+    entries = fs.readdirSync(directory, { withFileTypes: true });
   } catch {
     return;
   }
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-  for (const e of entries) {
-    if (out.length >= limit) return;
-    if (e.name.startsWith(".") && e.name !== ".env.example" && e.isDirectory()) continue;
-    if (IGNORED_DIRS.has(e.name)) continue;
-    const full = path.join(dir, e.name);
-    if (e.isDirectory()) walk(root, full, out, limit);
-    else if (e.isFile()) out.push(path.relative(root, full).split(path.sep).join("/"));
+  entries.sort((left, right) => left.name.localeCompare(right.name));
+  for (const entry of entries) {
+    if (files.length >= limit) return;
+    if (entry.name.startsWith(".") && entry.name !== ".env.example" && entry.isDirectory()) continue;
+    if (IGNORED_DIRECTORIES.has(entry.name)) continue;
+    const fullPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) walk(root, fullPath, files, limit);
+    else if (entry.isFile()) files.push(path.relative(root, fullPath).split(path.sep).join("/"));
   }
 }
 
-export function listFiles(root: string, dir?: string, pattern?: string): string[] {
-  const base = confine(root, dir);
+export function listFiles(root: string, directory?: string, pattern?: string): string[] {
+  const baseDirectory = confine(root, directory);
   const files: string[] = [];
-  walk(root, base, files);
+  walk(root, baseDirectory, files);
   if (!pattern) return files;
-  const re = globToRegex(pattern);
-  return files.filter((f) => re.test(f));
+  const patternRegex = globToRegex(pattern);
+  return files.filter((file) => patternRegex.test(file));
 }
 
-export function readFile(root: string, p: string, offset?: number, limit?: number): string {
-  const file = confine(root, p);
-  if (!fs.existsSync(file)) throw new ToolError(`File not found: ${p}`);
-  if (fs.statSync(file).isDirectory()) throw new ToolError(`${p} is a directory. Use list_files.`);
-  const buf = fs.readFileSync(file);
-  if (buf.subarray(0, 8000).includes(0)) throw new ToolError(`${p} looks like a binary file.`);
-  const lines = buf.toString("utf8").split("\n");
+export function readFile(root: string, relativePath: string, offset?: number, limit?: number): string {
+  const file = confine(root, relativePath);
+  if (!fs.existsSync(file)) throw new ToolError(`File not found: ${relativePath}`);
+  if (fs.statSync(file).isDirectory()) throw new ToolError(`${relativePath} is a directory. Use list_files.`);
+  const buffer = fs.readFileSync(file);
+  if (buffer.subarray(0, 8000).includes(0)) throw new ToolError(`${relativePath} looks like a binary file.`);
+  const lines = buffer.toString("utf8").split("\n");
   const start = Math.max(1, offset ?? 1);
   const end = Math.min(lines.length, start - 1 + (limit ?? 2000));
   const body = lines
     .slice(start - 1, end)
-    .map((l, i) => `${String(start + i).padStart(5)}\t${l}`)
+    .map((line, index) => `${String(start + index).padStart(5)}\t${line}`)
     .join("\n");
   const more = end < lines.length ? `\n[${lines.length - end} more lines; use offset=${end + 1}]` : "";
   return truncate(body + more);
 }
 
-export function search(root: string, pattern: string, dir?: string, filePattern?: string): string {
-  let re: RegExp;
+export function search(root: string, pattern: string, directory?: string, filePattern?: string): string {
+  let regex: RegExp;
   try {
-    re = new RegExp(pattern);
-  } catch (e) {
-    throw new ToolError(`Invalid regular expression: ${(e as Error).message}`);
+    regex = new RegExp(pattern);
+  } catch (error) {
+    throw new ToolError(`Invalid regular expression: ${(error as Error).message}`);
   }
-  const files = listFiles(root, dir, filePattern);
+  const files = listFiles(root, directory, filePattern);
   const hits: string[] = [];
-  for (const f of files) {
-    const full = path.join(root, f);
+  for (const file of files) {
+    const fullPath = path.join(root, file);
     let text: string;
     try {
-      const buf = fs.readFileSync(full);
-      if (buf.length > 2_000_000 || buf.subarray(0, 8000).includes(0)) continue;
-      text = buf.toString("utf8");
+      const buffer = fs.readFileSync(fullPath);
+      if (buffer.length > 2_000_000 || buffer.subarray(0, 8000).includes(0)) continue;
+      text = buffer.toString("utf8");
     } catch {
       continue;
     }
     const lines = text.split("\n");
-    for (let i = 0; i < lines.length; i++) {
-      if (re.test(lines[i])) {
-        hits.push(`${f}:${i + 1}: ${lines[i].trim().slice(0, 300)}`);
+    for (let index = 0; index < lines.length; index++) {
+      if (regex.test(lines[index])) {
+        hits.push(`${file}:${index + 1}: ${lines[index].trim().slice(0, 300)}`);
         if (hits.length >= 300) return truncate(hits.join("\n") + "\n[stopped after 300 matches]");
       }
     }
@@ -239,61 +239,61 @@ export function search(root: string, pattern: string, dir?: string, filePattern?
   return hits.length ? truncate(hits.join("\n")) : "No matches.";
 }
 
-export function writeFile(root: string, p: string, content: string): string {
-  const file = confine(root, p);
+export function writeFile(root: string, relativePath: string, content: string): string {
+  const file = confine(root, relativePath);
   const existed = fs.existsSync(file);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
-  return `${existed ? "Overwrote" : "Created"} ${p} (${content.split("\n").length} lines).`;
+  return `${existed ? "Overwrote" : "Created"} ${relativePath} (${content.split("\n").length} lines).`;
 }
 
-export function editFile(root: string, p: string, oldStr: string, newStr: string, replaceAll = false): string {
-  const file = confine(root, p);
-  if (!fs.existsSync(file)) throw new ToolError(`File not found: ${p}`);
+export function editFile(root: string, relativePath: string, oldString: string, newString: string, replaceAll = false): string {
+  const file = confine(root, relativePath);
+  if (!fs.existsSync(file)) throw new ToolError(`File not found: ${relativePath}`);
   const text = fs.readFileSync(file, "utf8");
-  const count = text.split(oldStr).length - 1;
-  if (count === 0) throw new ToolError(`old_string not found in ${p}. Read the file again and copy the text exactly.`);
+  const count = text.split(oldString).length - 1;
+  if (count === 0) throw new ToolError(`old_string not found in ${relativePath}. Read the file again and copy the text exactly.`);
   if (count > 1 && !replaceAll)
-    throw new ToolError(`old_string appears ${count} times in ${p}. Add more context or set replace_all.`);
-  const out = replaceAll ? text.split(oldStr).join(newStr) : text.replace(oldStr, () => newStr);
-  fs.writeFileSync(file, out);
-  return `Edited ${p} (${replaceAll ? count : 1} replacement${count > 1 && replaceAll ? "s" : ""}).`;
+    throw new ToolError(`old_string appears ${count} times in ${relativePath}. Add more context or set replace_all.`);
+  const editedText = replaceAll ? text.split(oldString).join(newString) : text.replace(oldString, () => newString);
+  fs.writeFileSync(file, editedText);
+  return `Edited ${relativePath} (${replaceAll ? count : 1} replacement${count > 1 && replaceAll ? "s" : ""}).`;
 }
 
-export function editPreview(oldStr: string, newStr: string): string {
-  const cap = (s: string) => (s.length > 1500 ? s.slice(0, 1500) + "\n..." : s);
-  const minus = cap(oldStr).split("\n").map((l) => `- ${l}`).join("\n");
-  const plus = cap(newStr).split("\n").map((l) => `+ ${l}`).join("\n");
-  return `${minus}\n${plus}`;
+export function editPreview(oldString: string, newString: string): string {
+  const shorten = (text: string) => (text.length > 1500 ? text.slice(0, 1500) + "\n..." : text);
+  const removedLines = shorten(oldString).split("\n").map((line) => `- ${line}`).join("\n");
+  const addedLines = shorten(newString).split("\n").map((line) => `+ ${line}`).join("\n");
+  return `${removedLines}\n${addedLines}`;
 }
 
 export function runCommand(root: string, command: string, timeoutSeconds = 120, signal?: AbortSignal): Promise<string> {
-  const timeout = Math.min(Math.max(timeoutSeconds, 1), 600) * 1000;
+  const timeoutMilliseconds = Math.min(Math.max(timeoutSeconds, 1), 600) * 1000;
   return new Promise((resolve) => {
-    const isWin = process.platform === "win32";
-    const child = spawn(isWin ? "cmd.exe" : "bash", isWin ? ["/d", "/s", "/c", command] : ["-lc", command], {
+    const isWindows = process.platform === "win32";
+    const child = spawn(isWindows ? "cmd.exe" : "bash", isWindows ? ["/d", "/s", "/c", command] : ["-lc", command], {
       cwd: root,
       env: { ...process.env, CI: "1", FORCE_COLOR: "0" },
       signal,
     });
-    let out = "";
-    const add = (d: Buffer) => {
-      out += d.toString();
-      if (out.length > MAX_TOOL_OUTPUT_CHARACTERS * 4) out = out.slice(-MAX_TOOL_OUTPUT_CHARACTERS * 2);
+    let output = "";
+    const appendOutput = (chunk: Buffer) => {
+      output += chunk.toString();
+      if (output.length > MAX_TOOL_OUTPUT_CHARACTERS * 4) output = output.slice(-MAX_TOOL_OUTPUT_CHARACTERS * 2);
     };
-    child.stdout.on("data", add);
-    child.stderr.on("data", add);
+    child.stdout.on("data", appendOutput);
+    child.stderr.on("data", appendOutput);
     const timer = setTimeout(() => {
       child.kill("SIGTERM");
-      out += `\n[timed out after ${timeout / 1000}s]`;
-    }, timeout);
-    child.on("error", (e) => {
+      output += `\n[timed out after ${timeoutMilliseconds / 1000}s]`;
+    }, timeoutMilliseconds);
+    child.on("error", (error) => {
       clearTimeout(timer);
-      resolve(`Failed to start command: ${e.message}`);
+      resolve(`Failed to start command: ${error.message}`);
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolve(truncate(`${out.trimEnd()}\n[exit code ${code}]`));
+      resolve(truncate(`${output.trimEnd()}\n[exit code ${code}]`));
     });
   });
 }

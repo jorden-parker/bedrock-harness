@@ -4,9 +4,9 @@ import { spawn } from "node:child_process";
 import type { Agent } from "./agent.js";
 import { checkRegions, COMMON_REGIONS } from "./client.js";
 import { CONFIG_PATH, MODEL_ALIASES, resolveModel, saveConfig, type Config, type Effort } from "./config.js";
-import { costReport, fmtUsd, spentToday } from "./cost.js";
+import { costReport, formatUsd, spentToday } from "./cost.js";
 import { componentPrompt, mockupPrompt, pagePrompt } from "./prompts.js";
-import { color, line } from "./ui.js";
+import { color, printLine } from "./ui.js";
 
 export interface CommandSession {
   agent: Agent;
@@ -25,9 +25,9 @@ interface SlashCommand {
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
 export async function printRegionCheck(config: Config, regions: string[]) {
-  line(color.dim(`Testing ${regions.length} regions with a tiny request each...`));
+  printLine(color.dim(`Testing ${regions.length} regions with a tiny request each...`));
   for (const result of await checkRegions(config, regions))
-    line(`${result.ok ? color.green("✓") : color.red("✗")} ${result.region.padEnd(16)} ${result.detail}`);
+    printLine(`${result.ok ? color.green("✓") : color.red("✗")} ${result.region.padEnd(16)} ${result.detail}`);
 }
 
 function openInBrowser(file: string) {
@@ -37,14 +37,14 @@ function openInBrowser(file: string) {
 }
 
 function describeBudget(config: Config) {
-  return `Daily budget: ${config.dailyBudgetUsd == null ? "off" : fmtUsd(config.dailyBudgetUsd)} (${config.budgetMode} mode).`;
+  return `Daily budget: ${config.dailyBudgetUsd == null ? "off" : formatUsd(config.dailyBudgetUsd)} (${config.budgetMode} mode).`;
 }
 
 function promptCommand(usage: string, description: string, buildPrompt: (description: string) => string): SlashCommand {
   return {
     usage,
     description,
-    run: (argument, session) => (argument ? session.send(buildPrompt(argument)) : line(`Usage: ${usage}`)),
+    run: (argument, session) => (argument ? session.send(buildPrompt(argument)) : printLine(`Usage: ${usage}`)),
   };
 }
 
@@ -58,7 +58,7 @@ const slashCommands = new Map<string, SlashCommand>([
       description: "Plan mode: explore and write plans/<name>.md without changing code",
       run: async (feature, session) => {
         session.agent.planMode = true;
-        line(color.magenta("Plan mode on. I'll explore and write a plan without changing code. Use /build to implement it."));
+        printLine(color.magenta("Plan mode on. I'll explore and write a plan without changing code. Use /build to implement it."));
         if (feature) await session.send(`Plan this feature: ${feature}`);
       },
     },
@@ -70,7 +70,7 @@ const slashCommands = new Map<string, SlashCommand>([
       description: "Leave plan mode and implement the plan",
       run: async (planFile, session) => {
         session.agent.planMode = false;
-        line(color.dim("Plan mode off."));
+        printLine(color.dim("Plan mode off."));
         await session.send(`Implement ${planFile || "the plan you just wrote"}. Work through the tasks in order and verify as you go.`);
       },
     },
@@ -84,9 +84,9 @@ const slashCommands = new Map<string, SlashCommand>([
       usage: "/open <file>",
       description: "Open a file (e.g. a mockup) in your default browser",
       run: (relativePath, session) => {
-        if (!relativePath) return line("Usage: /open <file>");
+        if (!relativePath) return printLine("Usage: /open <file>");
         const file = path.resolve(session.projectRoot, relativePath);
-        if (!fs.existsSync(file)) return line(color.red(`Not found: ${relativePath}`));
+        if (!fs.existsSync(file)) return printLine(color.red(`Not found: ${relativePath}`));
         openInBrowser(file);
       },
     },
@@ -96,9 +96,9 @@ const slashCommands = new Map<string, SlashCommand>([
     {
       usage: "/cost",
       description: "Today's spend, by model, plus the last 7 days",
-      run: (_, session) => {
-        line(costReport());
-        line(color.dim(`This session: ${fmtUsd(session.agent.sessionUsd)}`));
+      run: (_argument, session) => {
+        printLine(costReport());
+        printLine(color.dim(`This session: ${formatUsd(session.agent.sessionUsd)}`));
       },
     },
   ],
@@ -111,9 +111,9 @@ const slashCommands = new Map<string, SlashCommand>([
         if (setting === "off") config.dailyBudgetUsd = null;
         else if (setting === "stop" || setting === "warn") config.budgetMode = setting;
         else if (setting && !isNaN(Number(setting))) config.dailyBudgetUsd = Number(setting);
-        else return line(`${describeBudget(config)} Today: ${fmtUsd(spentToday())}`);
+        else return printLine(`${describeBudget(config)} Today: ${formatUsd(spentToday())}`);
         saveConfig({ dailyBudgetUsd: config.dailyBudgetUsd, budgetMode: config.budgetMode });
-        line(color.dim(`${describeBudget(config)} Saved.`));
+        printLine(color.dim(`${describeBudget(config)} Saved.`));
       },
     },
   ],
@@ -123,10 +123,10 @@ const slashCommands = new Map<string, SlashCommand>([
       usage: "/model <opus|sonnet|haiku|id>",
       description: "Switch model (starts a fresh conversation)",
       run: (modelName, session) => {
-        if (!modelName) return line(`Model: ${session.config.model}. Aliases: ${Object.keys(MODEL_ALIASES).join(", ")}`);
+        if (!modelName) return printLine(`Model: ${session.config.model}. Aliases: ${Object.keys(MODEL_ALIASES).join(", ")}`);
         session.config.model = resolveModel(modelName);
         session.agent.reset();
-        line(color.dim(`Switched to ${session.config.model} and started a fresh conversation (the prompt cache is per model).`));
+        printLine(color.dim(`Switched to ${session.config.model} and started a fresh conversation (the prompt cache is per model).`));
       },
     },
   ],
@@ -136,9 +136,9 @@ const slashCommands = new Map<string, SlashCommand>([
       usage: "/effort <low|medium|high|xhigh|max>",
       description: "Change thinking effort",
       run: (effort, { config }) => {
-        if (!EFFORTS.includes(effort as Effort)) return line(`Effort: ${config.effort}. Options: ${EFFORTS.join(", ")}.`);
+        if (!EFFORTS.includes(effort as Effort)) return printLine(`Effort: ${config.effort}. Options: ${EFFORTS.join(", ")}.`);
         config.effort = effort as Effort;
-        line(color.dim(`Effort set to ${effort}. (Changing effort mid-conversation re-caches the history once.)`));
+        printLine(color.dim(`Effort set to ${effort}. (Changing effort mid-conversation re-caches the history once.)`));
       },
     },
   ],
@@ -151,7 +151,7 @@ const slashCommands = new Map<string, SlashCommand>([
         if (setting === "edits") config.autoApproveEdits = true;
         else if (setting === "commands") config.autoApproveCommands = true;
         else if (setting === "off") config.autoApproveEdits = config.autoApproveCommands = false;
-        line(color.dim(`Auto-approve: edits ${config.autoApproveEdits ? "on" : "off"}, commands ${config.autoApproveCommands ? "on" : "off"}.`));
+        printLine(color.dim(`Auto-approve: edits ${config.autoApproveEdits ? "on" : "off"}, commands ${config.autoApproveCommands ? "on" : "off"}.`));
       },
     },
   ],
@@ -163,7 +163,7 @@ const slashCommands = new Map<string, SlashCommand>([
       run: async (regionList, session) => {
         await printRegionCheck(session.config, regionList ? regionList.split(/[\s,]+/) : COMMON_REGIONS);
         session.reconnectToActiveRegion();
-        line(color.dim(`To change region: add "region" to ${CONFIG_PATH} or pass --region.`));
+        printLine(color.dim(`To change region: add "region" to ${CONFIG_PATH} or pass --region.`));
       },
     },
   ],
@@ -172,14 +172,14 @@ const slashCommands = new Map<string, SlashCommand>([
     {
       usage: "/clear",
       description: "Start a fresh conversation",
-      run: (_, { agent }) => {
+      run: (_argument, { agent }) => {
         agent.reset();
         agent.planMode = false;
-        line(color.dim("Started a fresh conversation."));
+        printLine(color.dim("Started a fresh conversation."));
       },
     },
   ],
-  ["help", { usage: "/help", description: "Show this help", run: () => void line(slashCommandHelp) }],
+  ["help", { usage: "/help", description: "Show this help", run: () => void printLine(slashCommandHelp) }],
   ["exit", exitCommand],
 ]);
 
@@ -195,7 +195,7 @@ export async function runSlashCommand(input: string, session: CommandSession): P
   const [name, ...argumentWords] = input.slice(1).split(/\s+/);
   const command = slashCommands.get(name);
   if (!command) {
-    line(color.yellow(`Unknown command /${name}. Type /help.`));
+    printLine(color.yellow(`Unknown command /${name}. Type /help.`));
     return true;
   }
   return (await command.run(argumentWords.join(" ").trim(), session)) !== "exit";

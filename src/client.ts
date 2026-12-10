@@ -34,7 +34,7 @@ export interface RegionResult {
 }
 
 export async function checkRegions(config: Config, regions: string[]): Promise<RegionResult[]> {
-  const hosts = regions.flatMap((r) => allowedBedrockHosts(r));
+  const hosts = regions.flatMap((region) => allowedBedrockHosts(region));
   installNetGuard(hosts);
   const token = getToken();
   const results: RegionResult[] = [];
@@ -48,9 +48,9 @@ export async function checkRegions(config: Config, regions: string[]): Promise<R
         messages: [{ role: "user", content: "Reply with OK." }],
       });
       results.push({ region, ok: true, detail: "works" });
-    } catch (e) {
-      const err = e as { status?: number; message?: string };
-      results.push({ region, ok: false, detail: err.status ? `HTTP ${err.status}: ${(err.message ?? "").replace(/\s*\(request_id.*$/, "").slice(0, 100)}` : (err.message ?? String(e)).slice(0, 120) });
+    } catch (error) {
+      const apiError = error as { status?: number; message?: string };
+      results.push({ region, ok: false, detail: apiError.status ? `HTTP ${apiError.status}: ${(apiError.message ?? "").replace(/\s*\(request_id.*$/, "").slice(0, 100)}` : (apiError.message ?? String(error)).slice(0, 120) });
     }
   }
   return results;

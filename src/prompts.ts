@@ -5,25 +5,25 @@ import path from "node:path";
 const INSTRUCTION_FILES = ["HARNESS.md", "CLAUDE.md", "AGENTS.md"];
 
 export function detectStack(root: string): string {
-  const pkgPath = path.join(root, "package.json");
-  if (!fs.existsSync(pkgPath)) return "No package.json found in the project root.";
+  const packageJsonPath = path.join(root, "package.json");
+  if (!fs.existsSync(packageJsonPath)) return "No package.json found in the project root.";
   try {
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-    const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) } as Record<string, string>;
+    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
+    const dependencies = { ...(packageJson.dependencies ?? {}), ...(packageJson.devDependencies ?? {}) } as Record<string, string>;
     const notable = [
       "react", "react-dom", "next", "vite", "@remix-run/react", "react-router", "react-router-dom", "typescript",
       "tailwindcss", "styled-components", "@emotion/react", "sass", "@mui/material", "@chakra-ui/react",
       "@radix-ui/react-slot", "storybook", "vitest", "jest", "@testing-library/react", "playwright",
       "@playwright/test", "eslint", "prettier", "zustand", "@reduxjs/toolkit", "@tanstack/react-query",
-    ].filter((d) => deps[d]);
-    const scripts = Object.keys(pkg.scripts ?? {}).join(", ");
+    ].filter((name) => dependencies[name]);
+    const scripts = Object.keys(packageJson.scripts ?? {}).join(", ");
     const lockfiles: [string, string][] = [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["bun.lockb", "bun"], ["bun.lock", "bun"], ["package-lock.json", "npm"]];
-    const fromField = typeof pkg.packageManager === "string" ? pkg.packageManager.split("@")[0] : undefined;
-    const pm = fromField ?? lockfiles.find(([f]) => fs.existsSync(path.join(root, f)))?.[1] ?? "pnpm";
+    const declaredPackageManager = typeof packageJson.packageManager === "string" ? packageJson.packageManager.split("@")[0] : undefined;
+    const packageManager = declaredPackageManager ?? lockfiles.find(([lockfile]) => fs.existsSync(path.join(root, lockfile)))?.[1] ?? "pnpm";
     return [
-      `package.json name: ${pkg.name ?? "(none)"}`,
-      `Package manager: ${pm} (use it for installs and scripts)`,
-      notable.length ? `Notable dependencies: ${notable.map((d) => `${d}@${deps[d]}`).join(", ")}` : "",
+      `package.json name: ${packageJson.name ?? "(none)"}`,
+      `Package manager: ${packageManager} (use it for installs and scripts)`,
+      notable.length ? `Notable dependencies: ${notable.map((name) => `${name}@${dependencies[name]}`).join(", ")}` : "",
       scripts ? `package.json scripts: ${scripts}` : "",
     ]
       .filter(Boolean)
@@ -34,9 +34,9 @@ export function detectStack(root: string): string {
 }
 
 export function loadProjectInstructions(root: string): { file: string; text: string } | null {
-  for (const f of INSTRUCTION_FILES) {
-    const p = path.join(root, f);
-    if (fs.existsSync(p)) return { file: f, text: fs.readFileSync(p, "utf8").slice(0, 40_000) };
+  for (const fileName of INSTRUCTION_FILES) {
+    const filePath = path.join(root, fileName);
+    if (fs.existsSync(filePath)) return { file: fileName, text: fs.readFileSync(filePath, "utf8").slice(0, 40_000) };
   }
   return null;
 }
@@ -69,7 +69,7 @@ export function buildSystemPrompt(root: string): string {
 - Project root: ${root}
 ${detectStack(root)
   .split("\n")
-  .map((l) => `- ${l}`)
+  .map((line) => `- ${line}`)
   .join("\n")}
 ${
   instructions
@@ -82,20 +82,20 @@ export const EXPLORE_SYSTEM = `You are a fast research assistant exploring a web
 
 export const PLAN_MODE_NOTE = `[Plan mode is on. Explore the codebase and write an implementation plan. Do not change source files or run commands that modify anything. When you have enough context, write the plan with write_file to plans/<short-feature-name>.md. A good plan covers: goal, affected files, component and data design, step-by-step tasks, testing, and open questions. Then summarise it in a few lines.]`;
 
-export function mockupPrompt(desc: string): string {
-  return `Create a mockup: ${desc}
+export function mockupPrompt(description: string): string {
+  return `Create a mockup: ${description}
 
 Write it as one self-contained HTML file in mockups/ (pick a short kebab-case file name). Inline all CSS; no external resources of any kind. Make it responsive and realistic. If the project has a design system or theme (colors, fonts, spacing tokens), mirror it. When done, tell me the file path.`;
 }
 
-export function componentPrompt(desc: string): string {
-  return `Build a React component: ${desc}
+export function componentPrompt(description: string): string {
+  return `Build a React component: ${description}
 
 First check how existing components are organised, styled and tested in this project, then follow the same patterns. Include TypeScript props, accessibility, and a test or story if the project uses them. Verify with the type checker or tests when you're done.`;
 }
 
-export function pagePrompt(desc: string): string {
-  return `Build a page or layout: ${desc}
+export function pagePrompt(description: string): string {
+  return `Build a page or layout: ${description}
 
 First check how routing, layouts and data loading work in this project (for example Next.js app or pages router, React Router, Remix), then add the page following those conventions. Reuse existing components where they fit. Make it responsive and accessible. Verify with the type checker or tests when you're done.`;
 }

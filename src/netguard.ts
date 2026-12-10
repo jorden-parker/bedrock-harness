@@ -9,7 +9,7 @@ export function allowedBedrockHosts(region: string, baseURL?: string): string[] 
   return hosts;
 }
 
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "::1"]);
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 export class BlockedConnectionError extends Error {
   constructor(host: string) {
@@ -21,43 +21,43 @@ export class BlockedConnectionError extends Error {
   }
 }
 
-function hostFromConnectArgs(args: unknown[]): string | undefined {
-  const first = args[0];
-  if (Array.isArray(first)) return hostFromConnectArgs(first);
+function hostFromConnectArguments(connectArguments: unknown[]): string | undefined {
+  const first = connectArguments[0];
+  if (Array.isArray(first)) return hostFromConnectArguments(first);
   if (first && typeof first === "object") {
-    const o = first as { host?: string; servername?: string; path?: string };
-    if (o.path && !o.host) return undefined;
-    return o.servername || o.host || "localhost";
+    const options = first as { host?: string; servername?: string; path?: string };
+    if (options.path && !options.host) return undefined;
+    return options.servername || options.host || "localhost";
   }
-  if (typeof first === "number") return typeof args[1] === "string" ? args[1] : "localhost";
+  if (typeof first === "number") return typeof connectArguments[1] === "string" ? connectArguments[1] : "localhost";
   if (typeof first === "string") return undefined;
   return undefined;
 }
 
-function check(host: string | undefined) {
+function assertHostAllowed(host: string | undefined) {
   if (host === undefined) return;
-  const h = host.toLowerCase().replace(/\.$/, "");
-  if (!allowedHosts.has(h)) throw new BlockedConnectionError(h);
+  const normalizedHost = host.toLowerCase().replace(/\.$/, "");
+  if (!allowedHosts.has(normalizedHost)) throw new BlockedConnectionError(normalizedHost);
 }
 
 export function installNetGuard(hosts: string[]) {
-  allowedHosts = new Set(hosts.map((h) => h.toLowerCase()));
+  allowedHosts = new Set(hosts.map((host) => host.toLowerCase()));
   if (installed) return;
   installed = true;
 
-  const origConnect = net.Socket.prototype.connect;
-  net.Socket.prototype.connect = function (this: net.Socket, ...args: unknown[]) {
-    check(hostFromConnectArgs(args));
-    return (origConnect as any).apply(this, args);
-  } as typeof origConnect;
+  const originalConnect = net.Socket.prototype.connect;
+  net.Socket.prototype.connect = function (this: net.Socket, ...connectArguments: unknown[]) {
+    assertHostAllowed(hostFromConnectArguments(connectArguments));
+    return (originalConnect as any).apply(this, connectArguments);
+  } as typeof originalConnect;
 
-  const origFetch = globalThis.fetch;
+  const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    const u = new URL(url);
-    if (u.protocol !== "https:" && !(u.protocol === "http:" && LOOPBACK.has(u.hostname) && allowedHosts.has(u.hostname)))
-      throw new BlockedConnectionError(`${u.protocol}//${u.hostname}`);
-    check(u.hostname);
-    return origFetch(input, init);
+    const parsedUrl = new URL(url);
+    if (parsedUrl.protocol !== "https:" && !(parsedUrl.protocol === "http:" && LOOPBACK_HOSTS.has(parsedUrl.hostname) && allowedHosts.has(parsedUrl.hostname)))
+      throw new BlockedConnectionError(`${parsedUrl.protocol}//${parsedUrl.hostname}`);
+    assertHostAllowed(parsedUrl.hostname);
+    return originalFetch(input, init);
   }) as typeof fetch;
 }

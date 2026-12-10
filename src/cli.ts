@@ -3,7 +3,7 @@ import { CONFIG_PATH } from "./config.js";
 
 export interface CommandLineOptions {
   prompt: string;
-  cwd: string;
+  projectRoot: string;
   checkRegions: boolean;
   showHelp: boolean;
   model?: string;
@@ -14,15 +14,15 @@ type FlagWithValue = (options: CommandLineOptions, value: string) => void;
 type SwitchFlag = (options: CommandLineOptions) => void;
 
 const setModel: FlagWithValue = (options, value) => (options.model = value);
-const setCwd: FlagWithValue = (options, value) => (options.cwd = path.resolve(value));
+const setProjectRoot: FlagWithValue = (options, value) => (options.projectRoot = path.resolve(value));
 const showHelp: SwitchFlag = (options) => (options.showHelp = true);
 
 const flagsWithValue = new Map<string, FlagWithValue>([
   ["--model", setModel],
   ["-m", setModel],
   ["--region", (options, value) => (options.region = value)],
-  ["--cwd", setCwd],
-  ["-C", setCwd],
+  ["--cwd", setProjectRoot],
+  ["-C", setProjectRoot],
 ]);
 
 const switchFlags = new Map<string, SwitchFlag>([
@@ -32,7 +32,7 @@ const switchFlags = new Map<string, SwitchFlag>([
 ]);
 
 export function parseCommandLine(commandLineArguments: string[]): CommandLineOptions {
-  const options: CommandLineOptions = { prompt: "", cwd: process.cwd(), checkRegions: false, showHelp: false };
+  const options: CommandLineOptions = { prompt: "", projectRoot: process.cwd(), checkRegions: false, showHelp: false };
   const promptWords: string[] = [];
   for (let index = 0; index < commandLineArguments.length; index++) {
     const argument = commandLineArguments[index];

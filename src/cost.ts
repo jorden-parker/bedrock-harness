@@ -3,7 +3,7 @@ import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { HOME_DIR, type Config, type ModelPrice } from "./config.js";
 
-const LEDGER = path.join(HOME_DIR, "usage.jsonl");
+const LEDGER_PATH = path.join(HOME_DIR, "usage.jsonl");
 
 export interface UsageRecord {
   ts: string;
@@ -19,33 +19,33 @@ export interface UsageRecord {
 
 type Usage = Anthropic.Beta.BetaUsage | Anthropic.Usage;
 
-export function localDay(d = new Date()): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+export function localDay(date = new Date()): string {
+  const twoDigits = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
 }
 
 function priceFor(config: Config, model: string): ModelPrice | undefined {
   return config.prices[model] ?? config.prices[model.replace(/^(global|us|eu)\./, "")];
 }
 
-export function costOf(config: Config, model: string, t: { input: number; output: number; cacheWrite: number; cacheRead: number }) {
-  const p = priceFor(config, model);
-  if (!p) return 0;
-  const usd = (t.input * p.input + t.output * p.output + t.cacheWrite * p.cacheWrite + t.cacheRead * p.cacheRead) / 1e6;
-  return usd * config.priceMultiplier;
+export function costOf(config: Config, model: string, tokens: { input: number; output: number; cacheWrite: number; cacheRead: number }) {
+  const price = priceFor(config, model);
+  if (!price) return 0;
+  const costUsd = (tokens.input * price.input + tokens.output * price.output + tokens.cacheWrite * price.cacheWrite + tokens.cacheRead * price.cacheRead) / 1e6;
+  return costUsd * config.priceMultiplier;
 }
 
 export function recordUsage(config: Config, model: string, usage: Usage, project: string): number {
   const iterations = (usage as Anthropic.Beta.BetaUsage).iterations;
   const parts: { model: string; input: number; output: number; cacheWrite: number; cacheRead: number }[] = [];
   if (iterations && iterations.length > 0) {
-    for (const it of iterations as unknown as Array<Record<string, unknown>>) {
+    for (const iteration of iterations as unknown as Array<Record<string, unknown>>) {
       parts.push({
-        model: typeof it.model === "string" ? (it.model.startsWith("anthropic.") ? it.model : `anthropic.${it.model}`) : model,
-        input: Number(it.input_tokens ?? 0),
-        output: Number(it.output_tokens ?? 0),
-        cacheWrite: Number(it.cache_creation_input_tokens ?? 0),
-        cacheRead: Number(it.cache_read_input_tokens ?? 0),
+        model: typeof iteration.model === "string" ? (iteration.model.startsWith("anthropic.") ? iteration.model : `anthropic.${iteration.model}`) : model,
+        input: Number(iteration.input_tokens ?? 0),
+        output: Number(iteration.output_tokens ?? 0),
+        cacheWrite: Number(iteration.cache_creation_input_tokens ?? 0),
+        cacheRead: Number(iteration.cache_read_input_tokens ?? 0),
       });
     }
   } else {
@@ -60,24 +60,24 @@ export function recordUsage(config: Config, model: string, usage: Usage, project
   fs.mkdirSync(HOME_DIR, { recursive: true });
   let total = 0;
   const now = new Date();
-  for (const p of parts) {
-    const usd = costOf(config, p.model, p);
-    total += usd;
-    const rec: UsageRecord = { ts: now.toISOString(), day: localDay(now), project, usd, ...p };
-    fs.appendFileSync(LEDGER, JSON.stringify(rec) + "\n");
+  for (const part of parts) {
+    const costUsd = costOf(config, part.model, part);
+    total += costUsd;
+    const record: UsageRecord = { ts: now.toISOString(), day: localDay(now), project, usd: costUsd, ...part };
+    fs.appendFileSync(LEDGER_PATH, JSON.stringify(record) + "\n");
   }
   return total;
 }
 
 export function readLedger(): UsageRecord[] {
-  if (!fs.existsSync(LEDGER)) return [];
+  if (!fs.existsSync(LEDGER_PATH)) return [];
   return fs
-    .readFileSync(LEDGER, "utf8")
+    .readFileSync(LEDGER_PATH, "utf8")
     .split("\n")
     .filter(Boolean)
-    .flatMap((l) => {
+    .flatMap((line) => {
       try {
-        return [JSON.parse(l) as UsageRecord];
+        return [JSON.parse(line) as UsageRecord];
       } catch {
         return [];
       }
@@ -87,45 +87,45 @@ export function readLedger(): UsageRecord[] {
 export function spentToday(): number {
   const today = localDay();
   return readLedger()
-    .filter((r) => r.day === today)
-    .reduce((s, r) => s + r.usd, 0);
+    .filter((record) => record.day === today)
+    .reduce((total, record) => total + record.usd, 0);
 }
 
-export function fmtUsd(n: number): string {
-  return n < 0.01 && n > 0 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
+export function formatUsd(amount: number): string {
+  return amount < 0.01 && amount > 0 ? `$${amount.toFixed(4)}` : `$${amount.toFixed(2)}`;
 }
 
 export function costReport(days = 7): string {
-  const recs = readLedger();
+  const records = readLedger();
   const lines: string[] = [];
   const today = localDay();
-  const todays = recs.filter((r) => r.day === today);
+  const todaysRecords = records.filter((record) => record.day === today);
   const byModel = new Map<string, { usd: number; input: number; output: number; cacheRead: number; cacheWrite: number }>();
-  for (const r of todays) {
-    const m = byModel.get(r.model) ?? { usd: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-    m.usd += r.usd;
-    m.input += r.input;
-    m.output += r.output;
-    m.cacheRead += r.cacheRead;
-    m.cacheWrite += r.cacheWrite;
-    byModel.set(r.model, m);
+  for (const record of todaysRecords) {
+    const totals = byModel.get(record.model) ?? { usd: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    totals.usd += record.usd;
+    totals.input += record.input;
+    totals.output += record.output;
+    totals.cacheRead += record.cacheRead;
+    totals.cacheWrite += record.cacheWrite;
+    byModel.set(record.model, totals);
   }
-  lines.push(`Today (${today}): ${fmtUsd(todays.reduce((s, r) => s + r.usd, 0))}`);
-  for (const [model, m] of byModel) {
+  lines.push(`Today (${today}): ${formatUsd(todaysRecords.reduce((total, record) => total + record.usd, 0))}`);
+  for (const [model, totals] of byModel) {
     lines.push(
-      `  ${model.replace("anthropic.", "")}: ${fmtUsd(m.usd)}  ` +
-        `(in ${m.input.toLocaleString()}, out ${m.output.toLocaleString()}, ` +
-        `cache read ${m.cacheRead.toLocaleString()}, cache write ${m.cacheWrite.toLocaleString()})`,
+      `  ${model.replace("anthropic.", "")}: ${formatUsd(totals.usd)}  ` +
+        `(in ${totals.input.toLocaleString()}, out ${totals.output.toLocaleString()}, ` +
+        `cache read ${totals.cacheRead.toLocaleString()}, cache write ${totals.cacheWrite.toLocaleString()})`,
     );
   }
   lines.push("", `Last ${days} days:`);
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    const day = localDay(d);
-    const usd = recs.filter((r) => r.day === day).reduce((s, r) => s + r.usd, 0);
-    const bar = "█".repeat(Math.min(40, Math.round(usd * 4)));
-    lines.push(`  ${day}  ${fmtUsd(usd).padStart(8)}  ${bar}`);
+  for (let daysAgo = days - 1; daysAgo >= 0; daysAgo--) {
+    const date = new Date();
+    date.setDate(date.getDate() - daysAgo);
+    const day = localDay(date);
+    const dayUsd = records.filter((record) => record.day === day).reduce((total, record) => total + record.usd, 0);
+    const bar = "█".repeat(Math.min(40, Math.round(dayUsd * 4)));
+    lines.push(`  ${day}  ${formatUsd(dayUsd).padStart(8)}  ${bar}`);
   }
   lines.push("", "Estimates from token counts and the prices in your config. Check AWS billing for exact charges.");
   return lines.join("\n");

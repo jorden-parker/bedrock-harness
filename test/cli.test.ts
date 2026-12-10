@@ -10,7 +10,7 @@ test("command line flags and the prompt are parsed", () => {
   const options = parseCommandLine(["-m", "sonnet", "--region", "eu-west-1", "-C", "app", "fix", "the", "nav"]);
   assert.equal(options.model, "sonnet");
   assert.equal(options.region, "eu-west-1");
-  assert.equal(options.cwd, path.resolve("app"));
+  assert.equal(options.projectRoot, path.resolve("app"));
   assert.equal(options.prompt, "fix the nav");
   assert.equal(options.checkRegions, false);
   assert.equal(options.showHelp, false);
@@ -19,7 +19,7 @@ test("command line flags and the prompt are parsed", () => {
 test("long flag names and switches are parsed", () => {
   const options = parseCommandLine(["--model", "haiku", "--cwd", "/srv/site", "--check-regions", "--help"]);
   assert.equal(options.model, "haiku");
-  assert.equal(options.cwd, "/srv/site");
+  assert.equal(options.projectRoot, "/srv/site");
   assert.equal(options.checkRegions, true);
   assert.equal(options.showHelp, true);
   assert.equal(parseCommandLine(["-h"]).showHelp, true);
