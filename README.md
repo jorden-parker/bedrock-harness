@@ -13,17 +13,17 @@ A lightweight coding agent for your terminal, built for web development, that ta
 ```bash
 git clone https://github.com/jorden-parker/bedrock-harness.git
 cd bedrock-harness
-npm install          # also builds dist/
-npm link             # puts `harness` on your PATH (optional)
+pnpm install         # also builds dist/
+pnpm link --global   # puts `harness` on your PATH (optional; run `pnpm setup` once first if pnpm asks)
 
 export AWS_BEARER_TOKEN_BEDROCK=<your Bedrock API key>
 harness --check-regions   # find out which region your key works in
 cd ~/code/my-react-app && harness
 ```
 
-Without `npm link`, run `node /path/to/bedrock-harness/dist/index.js` instead, or use `npm run dev -- -C ~/code/my-react-app` while hacking on the harness.
+Without linking, run `node /path/to/bedrock-harness/dist/index.js` instead, or use `pnpm dev -C ~/code/my-react-app` while hacking on the harness.
 
-You'll need Node.js 20 or newer and a Bedrock API key with access to the Claude models you want to use.
+You'll need Node.js 20 or newer, [pnpm](https://pnpm.io) (`corepack enable pnpm` sets it up), and a Bedrock API key with access to the Claude models you want to use.
 
 ## Using it
 
@@ -95,10 +95,10 @@ Costs are estimates. The default prices are Anthropic's list prices. Amazon Bedr
 ## Development
 
 ```bash
-npm run dev -- -C ../some-project   # run from source
-npm run typecheck
-npm test
-npm run build
+pnpm dev -C ../some-project   # run from source
+pnpm typecheck
+pnpm test
+pnpm build
 ```
 
 ## License
