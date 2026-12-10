@@ -88,7 +88,7 @@ Costs are estimates. The default prices are Anthropic's list prices. Amazon Bedr
 
 - The harness only connects to `bedrock-mantle.<region>.api.aws` (or your `baseURL`). This is enforced in-process by `src/netguard.ts`.
 - Your key is passed straight to the Bedrock client. It's never written to disk or logged.
-- The model can't reach the internet itself, because there are no web tools. Commands it runs through `run_command` execute in your shell (for example `npm test`) and need your approval, so read each one before saying yes, and keep `/auto commands` off if that matters to you.
+- The model can't reach the internet itself, because there are no web tools. Commands it runs through `run_command` execute in your shell (for example `pnpm test`) and need your approval, so read each one before saying yes, and keep `/auto commands` off if that matters to you.
 - Mockups are told to use no external resources, so opening one in a browser doesn't load anything from the internet.
 - If the main model declines a request, the SDK retries it on a fallback model (`fallbackModel`, Claude Opus 4.8 by default). That retry also goes only to Bedrock.
 

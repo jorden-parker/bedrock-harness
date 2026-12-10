@@ -17,10 +17,14 @@ export function detectStack(root: string): string {
       "@playwright/test", "eslint", "prettier", "zustand", "@reduxjs/toolkit", "@tanstack/react-query",
     ].filter((d) => deps[d]);
     const scripts = Object.keys(pkg.scripts ?? {}).join(", ");
+    const lockfiles: [string, string][] = [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["bun.lockb", "bun"], ["bun.lock", "bun"], ["package-lock.json", "npm"]];
+    const fromField = typeof pkg.packageManager === "string" ? pkg.packageManager.split("@")[0] : undefined;
+    const pm = fromField ?? lockfiles.find(([f]) => fs.existsSync(path.join(root, f)))?.[1] ?? "pnpm";
     return [
       `package.json name: ${pkg.name ?? "(none)"}`,
+      `Package manager: ${pm} (use it for installs and scripts)`,
       notable.length ? `Notable dependencies: ${notable.map((d) => `${d}@${deps[d]}`).join(", ")}` : "",
-      scripts ? `npm scripts: ${scripts}` : "",
+      scripts ? `package.json scripts: ${scripts}` : "",
     ]
       .filter(Boolean)
       .join("\n");

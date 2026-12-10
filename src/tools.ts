@@ -90,7 +90,7 @@ export const TOOL_DEFS: Tool[] = [
   {
     name: "run_command",
     description:
-      "Run a shell command in the project root (e.g. npm test, npx tsc --noEmit, npm run lint). The user approves each command. Output is truncated if long. Do not start long-running dev servers.",
+      "Run a shell command in the project root (e.g. pnpm test, pnpm exec tsc --noEmit, pnpm lint). Use the project's package manager. The user approves each command. Output is truncated if long. Do not start long-running dev servers.",
     input_schema: {
       type: "object",
       properties: {

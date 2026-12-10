@@ -16,9 +16,10 @@ Copy this file to your project root as `HARNESS.md` and edit it. The agent reads
 - Every interactive element needs a visible focus style and an accessible name
 
 ## Commands
-- Type check: `npm run typecheck`
-- Lint: `npm run lint`
-- Tests: `npm test -- --run`
+- Package manager: pnpm
+- Type check: `pnpm typecheck`
+- Lint: `pnpm lint`
+- Tests: `pnpm test --run`
 
 ## Don't
 - Don't add new dependencies without asking
