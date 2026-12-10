@@ -9,7 +9,7 @@ import { CONFIG_PATH, DEFAULT_PRICES, loadConfig, saveConfig, type Config } from
 import { costOf, costReport, recordUsage, spentToday } from "../src/cost.ts";
 import { installNetGuard, hostFromConnectArguments, BlockedConnectionError } from "../src/netguard.ts";
 import { detectStack } from "../src/prompts.ts";
-import { confine, editFile, listFiles, search, ToolError } from "../src/tools.ts";
+import { confine, editFile, listFiles, search, writeFile, ToolError } from "../src/tools.ts";
 
 const temporaryProject = () => fs.mkdtempSync(path.join(os.tmpdir(), "harness-"));
 
@@ -25,6 +25,20 @@ test("tool paths are confined to the project root", () => {
   assert.throws(() => confine(root, "../outside.txt"), ToolError);
   assert.throws(() => confine(root, "/etc/passwd"), ToolError);
   assert.equal(confine(root, "src/a.ts"), path.join(root, "src/a.ts"));
+});
+
+test("tool paths cannot leave the project root through a symbolic link", () => {
+  const root = temporaryProject();
+  const outside = temporaryProject();
+  fs.symlinkSync(outside, path.join(root, "linked"));
+  fs.symlinkSync(path.join(outside, "missing.txt"), path.join(root, "dangling.txt"));
+  assert.throws(() => confine(root, "linked/deep/new.txt"), ToolError);
+  assert.throws(() => writeFile(root, "linked/new.txt", "text"), ToolError);
+  assert.throws(() => writeFile(root, "dangling.txt", "text"), ToolError);
+  assert.deepEqual(fs.readdirSync(outside), []);
+  fs.mkdirSync(path.join(root, "..drafts"));
+  assert.equal(confine(root, "..drafts/new.txt"), path.join(root, "..drafts/new.txt"));
+  assert.equal(writeFile(root, "new/deep/file.txt", "text"), "Created new/deep/file.txt (1 lines).");
 });
 
 test("edit_file requires a unique match", () => {

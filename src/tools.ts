@@ -128,18 +128,22 @@ export const TOOL_INPUT_SCHEMAS: Record<string, z.ZodTypeAny> = {
 
 export class ToolError extends Error {}
 
+function leavesDirectory(pathFromDirectory: string): boolean {
+  return pathFromDirectory === ".." || pathFromDirectory.startsWith(".." + path.sep) || path.isAbsolute(pathFromDirectory);
+}
+
 export function confine(root: string, relativePath: string | undefined): string {
   const target = path.resolve(root, relativePath ?? ".");
-  const pathFromRoot = path.relative(root, target);
-  if (pathFromRoot === ".." || pathFromRoot.startsWith(".." + path.sep) || path.isAbsolute(pathFromRoot)) {
-    throw new ToolError(`Path "${relativePath}" is outside the project root.`);
+  if (leavesDirectory(path.relative(root, target))) throw new ToolError(`Path "${relativePath}" is outside the project root.`);
+  let deepestExistingPath = target;
+  while (!fs.lstatSync(deepestExistingPath, { throwIfNoEntry: false })) deepestExistingPath = path.dirname(deepestExistingPath);
+  let realPath: string;
+  try {
+    realPath = fs.realpathSync(deepestExistingPath);
+  } catch {
+    throw new ToolError(`Path "${relativePath}" goes through a broken link.`);
   }
-  if (fs.existsSync(target)) {
-    const realTarget = fs.realpathSync(target);
-    const realRoot = fs.realpathSync(root);
-    const realPathFromRoot = path.relative(realRoot, realTarget);
-    if (realPathFromRoot.startsWith("..") || path.isAbsolute(realPathFromRoot)) throw new ToolError(`Path "${relativePath}" resolves outside the project root.`);
-  }
+  if (leavesDirectory(path.relative(fs.realpathSync(root), realPath))) throw new ToolError(`Path "${relativePath}" resolves outside the project root.`);
   return target;
 }
 

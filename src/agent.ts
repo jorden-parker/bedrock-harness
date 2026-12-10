@@ -270,7 +270,7 @@ export class Agent {
       throw new ToolError(`Invalid input for ${toolUse.name}: ${parsed.error.message}. Raw: ${JSON.stringify(toolUse.input).slice(0, 500)}`);
     }
     const input = parsed.data as ToolInput;
-    const writesPlan = toolUse.name === "write_file" && String(input.path).replace(/\\/g, "/").startsWith("plans/");
+    const writesPlan = toolUse.name === "write_file" && path.relative(this.root, confine(this.root, input.path)).startsWith("plans" + path.sep);
     if (this.planMode && !READ_ONLY_TOOLS.has(toolUse.name) && !writesPlan) {
       throw new ToolError("Plan mode is on: only reading and writing the plan under plans/ is allowed.");
     }

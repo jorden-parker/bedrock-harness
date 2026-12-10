@@ -165,6 +165,7 @@ test("plan mode allows reading and writing the plan, nothing else", async (conte
       content: [
         toolUse("source", "write_file", { path: "src/app.ts", content: "changed" }),
         toolUse("plan", "write_file", { path: "plans/dark-mode.md", content: "# Plan" }),
+        toolUse("escape", "write_file", { path: "plans/../src/app.ts", content: "changed" }),
         toolUse("command", "run_command", { command: "echo hello" }),
         toolUse("read", "read_file", { path: "notes.txt" }),
       ],
@@ -175,9 +176,10 @@ test("plan mode allows reading and writing the plan, nothing else", async (conte
   config.autoApproveEdits = config.autoApproveCommands = true;
   await agent.run("plan dark mode");
   assert.match(requests[0].messages[0].content[0].text, /^\[Plan mode is on\..*\n\nplan dark mode$/s);
-  const [source, plan, command, read] = toolResultsSentIn(1);
-  assert.deepEqual([source.is_error, command.is_error], [true, true]);
+  const [source, plan, escape, command, read] = toolResultsSentIn(1);
+  assert.deepEqual([source.is_error, escape.is_error, command.is_error], [true, true, true]);
   assert.match(source.content, /^Plan mode is on/);
+  assert.match(escape.content, /^Plan mode is on/);
   assert.equal(plan.content, "Created plans/dark-mode.md (1 lines).");
   assert.match(read.content, /alpha/);
   assert.equal(fs.existsSync(path.join(root, "src/app.ts")), false);
