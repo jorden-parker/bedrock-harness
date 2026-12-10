@@ -20,7 +20,7 @@ node dist/index.js install   # puts `harness` in ~/.local/bin and adds shell com
 Copy the example settings and fill them in:
 
 ```bash
-cp .env.example .env.local
+cp .env.example .env
 ```
 
 ```bash
@@ -35,7 +35,7 @@ harness --models   # the model ids your endpoint accepts
 cd ~/code/my-react-app && harness
 ```
 
-Without installing, run `node /path/to/bedrock-harness/dist/index.js` instead, or use `pnpm dev -C ~/code/my-react-app` while hacking on the harness.
+Without installing, run `node /path/to/bedrock-harness/dist/index.js` instead, or use `pnpm start -C ~/code/my-react-app` while hacking on the harness.
 
 You'll need Node.js 20.12 or newer, [pnpm](https://pnpm.io) (`corepack enable pnpm` sets it up), and an endpoint that speaks the Anthropic Messages API, with a key for it. To use Anthropic directly, set `HARNESS_BASE_URL=https://api.anthropic.com`.
 
@@ -93,10 +93,16 @@ Put a `HARNESS.md` (or `CLAUDE.md` / `AGENTS.md`) in your project root to tell t
 | `HARNESS_MODEL` | `opus`, `sonnet`, `haiku`, or a model id your endpoint accepts. |
 | `HARNESS_DAILY_BUDGET` | Daily budget in USD. |
 
-Export them in your shell, or write them to `.env.local` or `.env` in the `bedrock-harness` folder, one `NAME=value` per line. [`.env.example`](.env.example) lists them all.
+Export them in your shell, or write them to a file in the `bedrock-harness` folder, one `NAME=value` per line. [`.env.example`](.env.example) lists them all. There is one file per endpoint:
 
-- An exported variable wins, then `.env.local`, then `.env`, then `config.json`.
-- Both files are ignored by git, and they are read wherever you run `harness` from.
+| File | For | Read by |
+| --- | --- | --- |
+| `.env` | The real endpoint | `harness` and `pnpm start` |
+| `.env.local` | A proxy running on this machine | `pnpm dev` |
+
+- Each command reads only its own file, so a value missing from `.env.local` is never filled in from `.env`.
+- An exported variable wins over the file, and the file wins over `config.json`.
+- Both files are ignored by git. `.env` is read wherever you run `harness` from.
 - A `.env` in the project you are working on is never read, because it could point the harness at another endpoint or make it run a command.
 
 ### `config.json`
@@ -152,18 +158,19 @@ Costs are estimates: token counts from each response, times the price of the mod
 ## Development
 
 ```bash
-pnpm dev -C ../some-project   # run from source
+pnpm start -C ../some-project   # run from source against the real endpoint (.env)
+pnpm dev -C ../some-project     # run from source against a local proxy (.env.local)
 pnpm typecheck
 pnpm test
 pnpm build
 ```
 
-`pnpm dev` reads the same `.env.local` and `.env` files. `pnpm test` never reads them; the tests talk to servers they start themselves.
+`pnpm test` never reads either file; the tests talk to servers they start themselves.
 
 ### Testing against a local proxy
 
 1. Start your proxy's development server.
-2. Set `HARNESS_BASE_URL=http://localhost:<port>` in `.env.local`. Plain `http://` is allowed for `localhost` and `127.0.0.1` only.
+2. Run `cp .env.example .env.local` and set `HARNESS_BASE_URL=http://localhost:<port>` in it. Plain `http://` is allowed for `localhost` and `127.0.0.1` only.
 3. Run `pnpm dev --models` to list the models it accepts.
 4. Run `pnpm dev -C ../some-project "say hello"` to send one prompt.
 

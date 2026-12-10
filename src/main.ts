@@ -6,7 +6,7 @@ import { Agent, BudgetExceededError } from "./agent.js";
 import { commandLineUsage, parseCommandLine } from "./cli.js";
 import { makeClient } from "./client.js";
 import { printModels, runSlashCommand, slashCommandHelp, type CommandSession } from "./commands.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, loadEnvFile } from "./config.js";
 import { runSubcommand } from "./install.js";
 import { formatUsd, spentToday } from "./cost.js";
 import { buildSystemPrompt } from "./prompts.js";
@@ -15,6 +15,14 @@ import { color, print, printLine } from "./ui.js";
 const DOUBLE_INTERRUPT_WINDOW_MS = 1500;
 
 type SessionInput = NodeJS.ReadableStream & { isTTY?: boolean };
+
+export function start(envFile: string) {
+  loadEnvFile(envFile);
+  main().catch((error) => {
+    console.error(color.red((error as Error).message));
+    process.exit(1);
+  });
+}
 
 export async function main(commandLineArguments = process.argv.slice(2), input: SessionInput = process.stdin) {
   const options = parseCommandLine(commandLineArguments);

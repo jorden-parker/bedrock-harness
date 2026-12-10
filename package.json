@@ -5,7 +5,8 @@
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc -p .",
-    "dev": "tsx src/index.ts",
+    "dev": "tsx src/local.ts",
+    "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit -p .",
     "prepare": "npm run build",
     "test": "node --import tsx --test test/*.test.ts"

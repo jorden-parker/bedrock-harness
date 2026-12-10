@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import https from "node:https";
-import { CONFIG_PATH, DEFAULT_PRICES, loadConfig, loadEnvFiles, saveConfig, type Config } from "../src/config.ts";
+import { CONFIG_PATH, DEFAULT_PRICES, ENV_FILE, LOCAL_ENV_FILE, loadConfig, loadEnvFile, saveConfig, type Config } from "../src/config.ts";
 import { costOf, costReport, recordUsage, spentToday } from "../src/cost.ts";
 import { installNetGuard, hostFromConnectArguments, BlockedConnectionError } from "../src/netguard.ts";
 import { detectStack } from "../src/prompts.ts";
@@ -148,22 +148,28 @@ test("config merges the saved file with defaults and environment overrides", () 
   for (const name of overrides) delete process.env[name];
 });
 
-test("settings come from .env.local, then .env, unless the environment already has them", () => {
-  const settings = ["HARNESS_BASE_URL", "HARNESS_API_KEY_COMMAND", "HARNESS_TOKEN_REFRESH_COMMAND", "ANTHROPIC_API_KEY"];
-  for (const name of settings) delete process.env[name];
+test("each mode reads only its own env file, and the environment still wins", () => {
+  const settings = ["HARNESS_BASE_URL", "HARNESS_API_KEY_COMMAND", "HARNESS_TOKEN_REFRESH_COMMAND"];
+  const forgetSettings = () => settings.forEach((name) => delete process.env[name]);
+  forgetSettings();
   const checkout = temporaryProject();
-  loadEnvFiles(checkout);
+  loadEnvFile(ENV_FILE, checkout);
+  loadEnvFile(LOCAL_ENV_FILE, checkout);
   assert.equal(loadConfig().baseURL, undefined);
-  fs.writeFileSync(path.join(checkout, ".env"), ["HARNESS_BASE_URL=https://from-env.example.test", "HARNESS_API_KEY_COMMAND=key-command-from-env", "ANTHROPIC_API_KEY=key-from-env", ""].join("\n"));
-  fs.writeFileSync(path.join(checkout, ".env.local"), [`HARNESS_API_KEY_COMMAND="jq -r '.token' ~/token.json"`, "HARNESS_TOKEN_REFRESH_COMMAND=refresh-from-env-local", ""].join("\n"));
+  fs.writeFileSync(path.join(checkout, ".env"), ["HARNESS_BASE_URL=https://real.example.test", `HARNESS_API_KEY_COMMAND="jq -r '.token' ~/token.json"`, "HARNESS_TOKEN_REFRESH_COMMAND=refresh-from-env", ""].join("\n"));
+  fs.writeFileSync(path.join(checkout, ".env.local"), "HARNESS_BASE_URL=http://localhost:8787\n");
+
   process.env.HARNESS_TOKEN_REFRESH_COMMAND = "refresh-from-environment";
-  loadEnvFiles(checkout);
-  const config = loadConfig();
+  loadEnvFile(ENV_FILE, checkout);
   assert.deepEqual(
-    [config.baseURL, config.apiKeyCommand, config.tokenRefreshCommand, process.env.ANTHROPIC_API_KEY],
-    ["https://from-env.example.test", "jq -r '.token' ~/token.json", "refresh-from-environment", "key-from-env"],
+    [loadConfig().baseURL, loadConfig().apiKeyCommand, loadConfig().tokenRefreshCommand],
+    ["https://real.example.test", "jq -r '.token' ~/token.json", "refresh-from-environment"],
   );
-  for (const name of settings) delete process.env[name];
+
+  forgetSettings();
+  loadEnvFile(LOCAL_ENV_FILE, checkout);
+  assert.deepEqual([loadConfig().baseURL, loadConfig().apiKeyCommand, loadConfig().tokenRefreshCommand], ["http://localhost:8787", undefined, undefined]);
+  forgetSettings();
 });
 
 test("usage is recorded per model iteration and totalled for today", () => {

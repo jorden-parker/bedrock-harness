@@ -40,7 +40,7 @@ async function fetchRenewingAnExpiredKey(config: Config, url: Parameters<typeof 
 
 export function makeClient(config: Config): Anthropic {
   if (!config.baseURL)
-    throw new Error(`HARNESS_BASE_URL is not set. Export it or put it in ${PACKAGE_ROOT}/.env:\n  HARNESS_BASE_URL=https://<your proxy>`);
+    throw new Error(`HARNESS_BASE_URL is not set. Export it, or put it in .env (.env.local for pnpm dev) in ${PACKAGE_ROOT}:\n  HARNESS_BASE_URL=https://<your proxy>`);
   if (!URL.canParse(config.baseURL))
     throw new Error(`HARNESS_BASE_URL is not a valid URL: ${config.baseURL}\nInclude the scheme, for example https://proxy.example.com`);
   if (!config.apiKeyCommand && !process.env.ANTHROPIC_API_KEY)

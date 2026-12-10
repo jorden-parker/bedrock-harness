@@ -1,5 +1,5 @@
 import path from "node:path";
-import { CONFIG_PATH, ENV_FILE_NAMES, PACKAGE_ROOT } from "./config.js";
+import { CONFIG_PATH, ENV_FILE, LOCAL_ENV_FILE, PACKAGE_ROOT } from "./config.js";
 
 export const subcommands = ["install", "update", "uninstall", "completions"] as const;
 export type Subcommand = (typeof subcommands)[number];
@@ -81,4 +81,5 @@ Environment
   HARNESS_DAILY_BUDGET           Daily budget in USD
 
 Config file: ${CONFIG_PATH}
-Env files:   ${ENV_FILE_NAMES.join(", ")} in ${PACKAGE_ROOT} (same variables; the environment wins)`;
+Env file:    ${PACKAGE_ROOT}/${ENV_FILE} (same variables; the environment wins)
+             \`pnpm dev\` reads ${LOCAL_ENV_FILE} there instead, for a proxy running on this machine`;
