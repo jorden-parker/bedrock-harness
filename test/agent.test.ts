@@ -10,6 +10,7 @@ import { DEFAULT_PRICES, type Config } from "../src/config.ts";
 interface ScriptedReply {
   content: object[];
   stop_reason?: string;
+  model?: string;
   usage?: object;
   events?: object[];
   failure?: () => Error;
@@ -24,8 +25,8 @@ function agentWith(replies: ScriptedReply[], answers: Answer[] = []) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "harness-project-"));
   fs.writeFileSync(path.join(root, "notes.txt"), "alpha\nbeta\n");
   const config = {
-    model: "anthropic.claude-opus-5-5",
-    exploreModel: "anthropic.claude-haiku-5-5",
+    model: "claude-opus-5-5",
+    exploreModel: "claude-haiku-5-5",
     maxTokens: 1000,
     effort: "low",
     dailyBudgetUsd: null,
@@ -48,7 +49,7 @@ function agentWith(replies: ScriptedReply[], answers: Answer[] = []) {
       async finalMessage() {
         if (reply.failure) throw reply.failure();
         reply.events?.forEach(onStreamEvent);
-        return { stop_reason: "end_turn", usage: { input_tokens: 0, output_tokens: 0 }, ...reply };
+        return { stop_reason: "end_turn", model: (request as { model: string }).model, usage: { input_tokens: 0, output_tokens: 0 }, ...reply };
       },
     };
   };
@@ -85,12 +86,12 @@ test("a streamed reply is printed and its cost is added to the session", async (
         { type: "content_block_delta", delta: { type: "text_delta", text: "Hello" } },
         { type: "content_block_start", content_block: { type: "tool_use" } },
         { type: "content_block_start", content_block: { type: "compaction" } },
-        { type: "content_block_start", content_block: { type: "fallback", to: { model: "anthropic.claude-opus-4-8" } } },
+        { type: "content_block_start", content_block: { type: "fallback", to: { model: "claude-opus-4-8" } } },
       ],
     },
   ]);
   await agent.run("hi");
-  assert.match(printedText(), /✻ pondering\nHello\n\[Compacting .*\n\n\[Main model declined; continuing on anthropic\.claude-opus-4-8\]/);
+  assert.match(printedText(), /✻ pondering\nHello\n\[Compacting .*\n\n\[Main model declined; continuing on claude-opus-4-8\]/);
   assert.equal(agent.sessionUsd, 4);
   assert.equal(agent.lastInputTokens, 1_000_000);
   assert.equal(agent.messages.length, 2);
@@ -286,4 +287,12 @@ test("a reply that fails to parse is retried", async (context) => {
   await agent.run("hi");
   assert.equal(requests.length, 2);
   assert.match(printedText(), /retrying/);
+});
+
+test("a reply is priced by the model the response names, not the name it was requested under", async (context) => {
+  capturePrintedText(context);
+  const { agent, config } = agentWith([{ content: [text("Hi")], model: "claude-haiku-5-5", usage: { input_tokens: 1_000_000, output_tokens: 0 } }]);
+  config.model = "the-proxy-name-for-opus";
+  await agent.run("hi");
+  assert.equal(agent.sessionUsd, 0.1);
 });

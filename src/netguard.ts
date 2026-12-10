@@ -3,19 +3,12 @@ import net from "node:net";
 let allowedHosts = new Set<string>();
 let installed = false;
 
-export function allowedBedrockHosts(region: string, baseURL?: string): string[] {
-  const hosts = [`bedrock-mantle.${region}.api.aws`];
-  if (baseURL) hosts.push(new URL(baseURL).hostname);
-  return hosts;
-}
-
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 export class BlockedConnectionError extends Error {
   constructor(host: string) {
     super(
-      `Blocked outbound connection to "${host}". This harness only talks to Amazon Bedrock ` +
-        `(${[...allowedHosts].join(", ")}).`,
+      `Blocked outbound connection to "${host}". This harness only talks to ${[...allowedHosts].join(", ")}.`,
     );
     this.name = "BlockedConnectionError";
   }

@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { commandLineFlags, subcommands, type Subcommand } from "./cli.js";
-import { COMMON_REGIONS } from "./client.js";
 import { HOME_DIR, MODEL_ALIASES } from "./config.js";
 import { color, printLine } from "./ui.js";
 
@@ -22,7 +21,6 @@ exec node ${singleQuoted(builtEntryPoint)} "$@"
 `;
 
 const models = Object.keys(MODEL_ALIASES).join(" ");
-const regions = COMMON_REGIONS.join(" ");
 const commandNames = subcommands.join(" ");
 const shellNames = completionShells.join(" ");
 
@@ -32,7 +30,6 @@ _harness() {
   local current="\${COMP_WORDS[COMP_CWORD]}" previous="\${COMP_WORDS[COMP_CWORD-1]}" candidates=""
   case "$previous" in
     -m|--model) candidates="${models}" ;;
-    --region) candidates="${regions}" ;;
     -C|--cwd) COMPREPLY=($(compgen -d -- "$current")); return ;;
     completions) candidates="${shellNames}" ;;
     *)
@@ -50,9 +47,8 @@ local context state state_descr line
 typeset -A opt_args
 _arguments \\
   '(-m --model)'{-m,--model}'[Model]:model:(${models})' \\
-  '--region[AWS region]:region:(${regions})' \\
   '(-C --cwd)'{-C,--cwd}'[Project directory]:directory:_directories' \\
-  '--check-regions[Test which regions accept your key]' \\
+  '--models[List the model ids your endpoint accepts]' \\
   '(-h --help)'{-h,--help}'[Show help]' \\
   '1:command:(${commandNames})' \\
   '2:shell:->shell'
@@ -63,9 +59,8 @@ complete -c harness -f
 complete -c harness -n __fish_use_subcommand -a "${commandNames}"
 complete -c harness -n "__fish_seen_subcommand_from completions" -a "${shellNames}"
 complete -c harness -s m -l model -x -a "${models}" -d "Model"
-complete -c harness -l region -x -a "${regions}" -d "AWS region"
 complete -c harness -s C -l cwd -x -a "(__fish_complete_directories)" -d "Project directory"
-complete -c harness -l check-regions -d "Test which regions accept your key"
+complete -c harness -l models -d "List the model ids your endpoint accepts"
 complete -c harness -s h -l help -d "Show help"
 `,
 };

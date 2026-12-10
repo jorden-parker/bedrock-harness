@@ -1,6 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { APIError, BetaFallbackState } from "@anthropic-ai/sdk";
-import type { AnthropicBedrockMantle } from "@anthropic-ai/bedrock-sdk";
 import type { Config } from "./config.js";
 import { recordUsage, spentToday, formatUsd } from "./cost.js";
 import { EXPLORE_SYSTEM, PLAN_MODE_NOTE } from "./prompts.js";
@@ -68,7 +67,7 @@ export class Agent {
   private abort: AbortController | null = null;
 
   constructor(
-    private client: AnthropicBedrockMantle,
+    private client: Anthropic,
     public config: Config,
     private system: string,
     public root: string,
@@ -176,7 +175,7 @@ export class Agent {
       }
       ensureNewline();
 
-      const costUsd = recordUsage(this.config, this.config.model, message.usage, this.project);
+      const costUsd = recordUsage(this.config, message.model, message.usage, this.project);
       this.sessionUsd += costUsd;
       const usage = message.usage;
       this.lastInputTokens = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
@@ -257,7 +256,7 @@ export class Agent {
       return result;
     },
     explore: (input) => {
-      printLine(color.dim(`  → explore (${this.config.exploreModel.replace("anthropic.", "")}): ${input.question}`));
+      printLine(color.dim(`  → explore (${this.config.exploreModel}): ${input.question}`));
       return this.explore(input.question);
     },
   };
@@ -300,7 +299,7 @@ export class Agent {
           { signal: this.abort?.signal },
         )
         .finalMessage();
-      const costUsd = recordUsage(this.config, this.config.exploreModel, message.usage, this.project);
+      const costUsd = recordUsage(this.config, message.model, message.usage, this.project);
       spent += costUsd;
       this.sessionUsd += costUsd;
       messages.push({ role: "assistant", content: message.content as Anthropic.Beta.BetaContentBlockParam[] });

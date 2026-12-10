@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import type { Agent } from "./agent.js";
-import { checkRegions, COMMON_REGIONS } from "./client.js";
-import { CONFIG_PATH, MODEL_ALIASES, resolveModel, saveConfig, type Config, type Effort } from "./config.js";
+import { listModels } from "./client.js";
+import { MODEL_ALIASES, resolveModel, saveConfig, type Config, type Effort } from "./config.js";
 import { costReport, formatUsd, spentToday } from "./cost.js";
 import { componentPrompt, mockupPrompt, pagePrompt } from "./prompts.js";
 import { color, printLine } from "./ui.js";
@@ -13,7 +13,6 @@ export interface CommandSession {
   config: Config;
   projectRoot: string;
   send: (text: string) => Promise<void>;
-  reconnectToActiveRegion: () => void;
 }
 
 interface SlashCommand {
@@ -24,10 +23,8 @@ interface SlashCommand {
 
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
-export async function printRegionCheck(config: Config, regions: string[]) {
-  printLine(color.dim(`Testing ${regions.length} regions with a tiny request each...`));
-  for (const result of await checkRegions(config, regions))
-    printLine(`${result.ok ? color.green("✓") : color.red("✗")} ${result.region.padEnd(16)} ${result.detail}`);
+export async function printModels(config: Config) {
+  printLine((await listModels(config)).join("\n") || color.yellow("The endpoint listed no models."));
 }
 
 function openInBrowser(file: string) {
@@ -156,15 +153,11 @@ const slashCommands = new Map<string, SlashCommand>([
     },
   ],
   [
-    "regions",
+    "models",
     {
-      usage: "/regions [list]",
-      description: "Test which AWS regions accept your key",
-      run: async (regionList, session) => {
-        await printRegionCheck(session.config, regionList ? regionList.split(/[\s,]+/) : COMMON_REGIONS);
-        session.reconnectToActiveRegion();
-        printLine(color.dim(`To change region: add "region" to ${CONFIG_PATH} or pass --region.`));
-      },
+      usage: "/models",
+      description: "List the model ids your endpoint accepts",
+      run: (_argument, session) => printModels(session.config).catch((error) => printLine(color.red(`Could not list models: ${(error as Error).message}`))),
     },
   ],
   [

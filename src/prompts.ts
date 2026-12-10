@@ -62,7 +62,7 @@ export function buildSystemPrompt(root: string): string {
 - Make mockups look realistic: real-looking copy, sensible spacing scale, a clear type hierarchy, and responsive behavior.
 
 # Data boundary
-- This harness only talks to Amazon Bedrock. Never run commands that send project code or data to other services (for example curl/wget uploads, pastebins, or installing analytics). Installing packages from the project's registry with the user's approval is fine.
+- This harness only talks to its configured model endpoint. Never run commands that send project code or data to other services (for example curl/wget uploads, pastebins, or installing analytics). Installing packages from the project's registry with the user's approval is fine.
 
 # Environment
 - Operating system: ${os.platform()} ${os.release()}

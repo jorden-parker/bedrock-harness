@@ -1,10 +1,10 @@
 # bedrock-harness
 
-A lightweight coding agent for your terminal, built for web development, that talks **only** to Amazon Bedrock. Bring your Bedrock API key and use Claude to plan features, write React components and pages, build HTML mockups and run your tests, while keeping an eye on what it costs.
+A lightweight coding agent for your terminal, built for web development, that talks **only** to the Anthropic-compatible endpoint you point it at, such as your company's proxy. Bring the endpoint's URL and your key and use Claude to plan features, write React components and pages, build HTML mockups and run your tests, while keeping an eye on what it costs.
 
 ## Why
 
-- **Your data stays on Bedrock.** The harness process can only open connections to `bedrock-mantle.<region>.api.aws`. Every other outbound connection from the process is blocked, and there's no telemetry, no analytics, and no web search or fetch tools.
+- **Your data stays on your endpoint.** The harness process can only open connections to the host in `HARNESS_BASE_URL`. Every other outbound connection from the process is blocked, and there's no telemetry, no analytics, and no web search or fetch tools.
 - **Cheap to run.** It uses prompt caching, server-side context compaction, a cheaper model for read-heavy research, and a daily cost tracker with an optional budget cap.
 - **Small enough to read.** About 1,500 lines of TypeScript in `src/`.
 
@@ -16,14 +16,15 @@ cd bedrock-harness
 pnpm install                 # also builds dist/
 node dist/index.js install   # puts `harness` in ~/.local/bin and adds shell completions (optional)
 
-export AWS_BEARER_TOKEN_BEDROCK=<your Bedrock API key>
-harness --check-regions   # find out which region your key works in
+export HARNESS_BASE_URL=https://<your proxy>
+export HARNESS_API_KEY_COMMAND="jq -r '<field>' ~/<token file>"   # or: export ANTHROPIC_API_KEY=<key>
+harness --models   # the model ids your endpoint accepts
 cd ~/code/my-react-app && harness
 ```
 
 Without installing, run `node /path/to/bedrock-harness/dist/index.js` instead, or use `pnpm dev -C ~/code/my-react-app` while hacking on the harness.
 
-You'll need Node.js 20 or newer, [pnpm](https://pnpm.io) (`corepack enable pnpm` sets it up), and a Bedrock API key with access to the Claude models you want to use.
+You'll need Node.js 20 or newer, [pnpm](https://pnpm.io) (`corepack enable pnpm` sets it up), and an endpoint that speaks the Anthropic Messages API, with a key for it. To use Anthropic directly, set `HARNESS_BASE_URL=https://api.anthropic.com`.
 
 ## Install, update, uninstall
 
@@ -55,7 +56,7 @@ Type a request at the prompt, for example "add a dark mode toggle to the header"
 | `/model opus\|sonnet\|haiku\|<id>` | Switches model and starts a fresh conversation. |
 | `/effort low\|medium\|high\|xhigh\|max` | How hard the model thinks. Lower is cheaper. |
 | `/auto edits\|commands\|off` | Auto-approve edits or commands for this session. |
-| `/regions [list]` | Tests which regions accept your key. |
+| `/models` | Lists the model ids your endpoint accepts. |
 | `/clear`, `/help`, `/exit` | |
 
 Ctrl+C stops the current reply. Press it twice when idle to quit.
@@ -68,42 +69,55 @@ Put a `HARNESS.md` (or `CLAUDE.md` / `AGENTS.md`) in your project root to tell t
 
 ## Configuration
 
-Settings live in `~/.bedrock-harness/config.json`. Everything is optional:
+Settings live in `~/.bedrock-harness/config.json`. Everything is optional except `baseURL`, which can come from `HARNESS_BASE_URL` instead:
 
 ```json
 {
-  "region": "us-east-2",
-  "model": "anthropic.claude-opus-5-5",
-  "exploreModel": "anthropic.claude-haiku-5-5",
+  "baseURL": "https://<your proxy>",
+  "apiKeyCommand": "jq -r '<field>' ~/<token file>",
+  "tokenRefreshCommand": "<the command that renews your token>",
+  "model": "claude-opus-5-5",
+  "exploreModel": "claude-haiku-5-5",
+  "fallbackModel": "claude-opus-4-8",
   "effort": "medium",
   "dailyBudgetUsd": 5,
   "budgetMode": "warn",
   "priceMultiplier": 1,
   "prices": {
-    "anthropic.claude-opus-5-5": { "input": 4, "output": 20, "cacheWrite": 5, "cacheRead": 0.2 }
+    "claude-opus-5-5": { "input": 4, "output": 20, "cacheWrite": 5, "cacheRead": 0.2 }
   }
 }
 ```
 
-Environment variables: `AWS_BEARER_TOKEN_BEDROCK` (required), `HARNESS_REGION`, `HARNESS_MODEL`, `HARNESS_DAILY_BUDGET`, and `HARNESS_BASE_URL` (for a VPC endpoint).
+Environment variables: `HARNESS_BASE_URL` (required, here or as `baseURL`), `HARNESS_API_KEY_COMMAND`, `ANTHROPIC_API_KEY`, `HARNESS_TOKEN_REFRESH_COMMAND`, `HARNESS_MODEL` and `HARNESS_DAILY_BUDGET`.
+
+### The key and token expiry
+
+- `HARNESS_API_KEY_COMMAND` is a shell command that prints the key. It runs before every request, so a token that another program renews in a file is picked up without restarting. Without it, the key is `ANTHROPIC_API_KEY`, read once per request from the environment.
+- `HARNESS_TOKEN_REFRESH_COMMAND` runs when the endpoint answers 401. The key is then read again and the request is sent once more. A second 401 is reported.
+- The key is sent as both `Authorization: Bearer` and `x-api-key`, because proxies differ in which header they read.
+
+### Model names
+
+Model names are sent as you give them. `opus`, `sonnet` and `haiku` stand for `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`. If your endpoint uses other names, run `harness --models` and set `model`, `exploreModel` and `fallbackModel` to ids from that list.
 
 ## How it keeps costs down
 
 - **Prompt caching.** The system prompt and tool list never change during a session, so every turn after the first reads the conversation from cache at a fraction of the input price.
-- **Compaction.** When a conversation gets long, Bedrock summarises the older part server-side instead of resending everything.
+- **Compaction.** When a conversation gets long, the API summarises the older part server-side instead of resending everything.
 - **A cheaper explorer.** The main model can hand broad questions ("how is routing set up?") to the `explore` tool, which runs on Claude Haiku and returns a short summary, so large file reads never enter the main conversation.
 - **Effort control.** The default is `medium`. Use `/effort low` for simple edits and `high` for tricky bugs.
 - **Daily tracker.** Every request's token usage is logged to `~/.bedrock-harness/usage.jsonl` and priced with the table in your config.
 
-Costs are estimates. The default prices are Anthropic's list prices. Amazon Bedrock sets its own prices, and regional endpoints can carry a premium, so check [Bedrock pricing](https://aws.amazon.com/bedrock/pricing/) and set `prices` or `priceMultiplier` to match your bill.
+Costs are estimates: token counts from each response, times the price of the model the response names. The default prices are Anthropic's list prices. A price applies to any model name that contains its id, so `us.anthropic.claude-opus-5-5` is priced as `claude-opus-5-5`. A model with no price counts as $0, so add it to `prices` if `/cost` shows one. Set `priceMultiplier` if your provider charges a premium.
 
 ## Data boundary details
 
-- The harness only connects to `bedrock-mantle.<region>.api.aws` (or your `baseURL`). This is enforced in-process by `src/netguard.ts`.
-- Your key is passed straight to the Bedrock client. It's never written to disk or logged.
+- The harness only connects to the host in `HARNESS_BASE_URL`, over HTTPS (plain HTTP is allowed for localhost only). This is enforced in-process by `src/netguard.ts`. Your key command and token refresh command are separate processes, so the guard doesn't apply to them.
+- Your key is passed straight to the Anthropic client. It's never written to disk or logged.
 - The model can't reach the internet itself, because there are no web tools. Commands it runs through `run_command` execute in your shell (for example `pnpm test`) and need your approval, so read each one before saying yes, and keep `/auto commands` off if that matters to you.
 - Mockups are told to use no external resources, so opening one in a browser doesn't load anything from the internet.
-- If the main model declines a request, the SDK retries it on a fallback model (`fallbackModel`, Claude Opus 4.8 by default). That retry also goes only to Bedrock.
+- If the main model declines a request, the SDK retries it on a fallback model (`fallbackModel`, Claude Opus 4.8 by default). That retry also goes only to your endpoint.
 
 ## Development
 

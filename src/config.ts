@@ -12,8 +12,9 @@ export interface ModelPrice {
 }
 
 export interface Config {
-  region: string;
   baseURL?: string;
+  apiKeyCommand?: string;
+  tokenRefreshCommand?: string;
   model: string;
   exploreModel: string;
   fallbackModel: string;
@@ -31,28 +32,24 @@ export const HOME_DIR = path.join(os.homedir(), ".bedrock-harness");
 export const CONFIG_PATH = path.join(HOME_DIR, "config.json");
 
 export const DEFAULT_PRICES: Record<string, ModelPrice> = {
-  "anthropic.claude-opus-5-5": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
-  "anthropic.claude-sonnet-5-5": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
-  "anthropic.claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
-  "anthropic.claude-opus-4-8": { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
+  "claude-opus-5-5": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
+  "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
+  "claude-opus-4-8": { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
 };
 
 export const MODEL_ALIASES: Record<string, string> = {
-  opus: "anthropic.claude-opus-5-5",
-  sonnet: "anthropic.claude-sonnet-5-5",
-  haiku: "anthropic.claude-haiku-5-5",
+  opus: "claude-opus-5-5",
+  sonnet: "claude-sonnet-5-5",
+  haiku: "claude-haiku-5-5",
 };
 
-export function resolveModel(name: string): string {
-  if (MODEL_ALIASES[name]) return MODEL_ALIASES[name];
-  return name.startsWith("anthropic.") ? name : `anthropic.${name}`;
-}
+export const resolveModel = (name: string): string => MODEL_ALIASES[name] ?? name;
 
 const DEFAULTS: Config = {
-  region: "us-east-2",
-  model: "anthropic.claude-opus-5-5",
-  exploreModel: "anthropic.claude-haiku-5-5",
-  fallbackModel: "anthropic.claude-opus-4-8",
+  model: "claude-opus-5-5",
+  exploreModel: "claude-haiku-5-5",
+  fallbackModel: "claude-opus-4-8",
   effort: "medium",
   maxTokens: 64000,
   dailyBudgetUsd: null,
@@ -78,9 +75,9 @@ export function loadConfig(): Config {
     prices: { ...DEFAULT_PRICES, ...(file.prices ?? {}) },
   };
   const environment = process.env;
-  if (environment.HARNESS_REGION) config.region = environment.HARNESS_REGION;
-  else if (!file.region && environment.AWS_REGION) config.region = environment.AWS_REGION;
   if (environment.HARNESS_BASE_URL) config.baseURL = environment.HARNESS_BASE_URL;
+  if (environment.HARNESS_API_KEY_COMMAND) config.apiKeyCommand = environment.HARNESS_API_KEY_COMMAND;
+  if (environment.HARNESS_TOKEN_REFRESH_COMMAND) config.tokenRefreshCommand = environment.HARNESS_TOKEN_REFRESH_COMMAND;
   if (environment.HARNESS_MODEL) config.model = resolveModel(environment.HARNESS_MODEL);
   if (environment.HARNESS_DAILY_BUDGET) config.dailyBudgetUsd = Number(environment.HARNESS_DAILY_BUDGET);
   return config;

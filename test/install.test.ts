@@ -49,8 +49,9 @@ test("a harness file from another tool is neither overwritten nor removed", () =
 test("every completion script covers every subcommand and long flag", () => {
   const longFlagNames = commandLineFlags.filter((flag) => flag.startsWith("--")).map((flag) => flag.slice(2));
   for (const shell of completionShells)
-    for (const word of [...subcommands, ...longFlagNames, ...completionShells, "opus", "us-east-2"])
+    for (const word of [...subcommands, ...longFlagNames, ...completionShells, "opus"])
       assert.ok(completionScript(shell).includes(word), `${shell} completions miss ${word}`);
+  for (const shell of completionShells) assert.doesNotMatch(completionScript(shell), /region/i);
 });
 
 test("update pulls, reinstalls dependencies, then reinstalls the launcher, stopping at the first failure", () => {

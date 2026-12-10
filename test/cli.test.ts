@@ -7,20 +7,20 @@ import type { Config } from "../src/config.ts";
 import { mockupPrompt } from "../src/prompts.ts";
 
 test("command line flags and the prompt are parsed", () => {
-  const options = parseCommandLine(["-m", "sonnet", "--region", "eu-west-1", "-C", "app", "fix", "the", "nav"]);
+  const options = parseCommandLine(["-m", "sonnet", "-C", "app", "fix", "the", "nav"]);
   assert.equal(options.model, "sonnet");
-  assert.equal(options.region, "eu-west-1");
   assert.equal(options.projectRoot, path.resolve("app"));
   assert.equal(options.prompt, "fix the nav");
-  assert.equal(options.checkRegions, false);
+  assert.equal(options.listModels, false);
+  assert.equal(parseCommandLine(["--region", "eu-west-1"]).prompt, "--region eu-west-1");
   assert.equal(options.showHelp, false);
 });
 
 test("long flag names and switches are parsed", () => {
-  const options = parseCommandLine(["--model", "haiku", "--cwd", "/srv/site", "--check-regions", "--help"]);
+  const options = parseCommandLine(["--model", "haiku", "--cwd", "/srv/site", "--models", "--help"]);
   assert.equal(options.model, "haiku");
   assert.equal(options.projectRoot, "/srv/site");
-  assert.equal(options.checkRegions, true);
+  assert.equal(options.listModels, true);
   assert.equal(options.showHelp, true);
   assert.equal(parseCommandLine(["-h"]).showHelp, true);
 });
@@ -75,6 +75,7 @@ test("plan and build toggle plan mode", async () => {
 });
 
 test("help lists every command", () => {
-  for (const name of ["plan", "build", "mockup", "component", "page", "open", "cost", "budget", "model", "effort", "auto", "regions", "clear", "help", "exit"])
+  for (const name of ["plan", "build", "mockup", "component", "page", "open", "cost", "budget", "model", "models", "effort", "auto", "clear", "help", "exit"])
     assert.match(slashCommandHelp, new RegExp(`/${name}\\b`));
+  assert.doesNotMatch(slashCommandHelp, /region/i);
 });

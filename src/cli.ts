@@ -9,10 +9,9 @@ interface CommandLineOptions {
   completionShell?: string;
   prompt: string;
   projectRoot: string;
-  checkRegions: boolean;
+  listModels: boolean;
   showHelp: boolean;
   model?: string;
-  region?: string;
 }
 
 type FlagWithValue = (options: CommandLineOptions, value: string) => void;
@@ -25,13 +24,12 @@ const showHelp: SwitchFlag = (options) => (options.showHelp = true);
 const flagsWithValue = new Map<string, FlagWithValue>([
   ["--model", setModel],
   ["-m", setModel],
-  ["--region", (options, value) => (options.region = value)],
   ["--cwd", setProjectRoot],
   ["-C", setProjectRoot],
 ]);
 
 const switchFlags = new Map<string, SwitchFlag>([
-  ["--check-regions", (options) => (options.checkRegions = true)],
+  ["--models", (options) => (options.listModels = true)],
   ["--help", showHelp],
   ["-h", showHelp],
 ]);
@@ -45,7 +43,7 @@ function subcommandIn(commandLineArguments: string[]): Subcommand | undefined {
 }
 
 export function parseCommandLine(commandLineArguments: string[]): CommandLineOptions {
-  const options: CommandLineOptions = { prompt: "", projectRoot: process.cwd(), checkRegions: false, showHelp: false };
+  const options: CommandLineOptions = { prompt: "", projectRoot: process.cwd(), listModels: false, showHelp: false };
   options.subcommand = subcommandIn(commandLineArguments);
   if (options.subcommand) return { ...options, completionShell: commandLineArguments[1] };
   const promptWords: string[] = [];
@@ -71,13 +69,15 @@ Commands
   completions <shell>   Print the completion script for bash, zsh or fish
 
 Options
-  -m, --model <name>    opus | sonnet | haiku | a Bedrock model id
-  --region <region>     AWS region (default from config, else us-east-2)
+  -m, --model <name>    opus | sonnet | haiku | a model id your endpoint accepts
   -C, --cwd <dir>       Project directory (default: current directory)
-  --check-regions       Test which regions accept your key and exit
+  --models              List the model ids your endpoint accepts and exit
 
 Environment
-  AWS_BEARER_TOKEN_BEDROCK  Your Amazon Bedrock API key (required)
-  HARNESS_DAILY_BUDGET      Daily budget in USD
+  HARNESS_BASE_URL               The Anthropic-compatible endpoint to talk to, such as your proxy (required)
+  HARNESS_API_KEY_COMMAND        Shell command that prints the API key; runs before every request
+  ANTHROPIC_API_KEY              The API key, when there is no key command
+  HARNESS_TOKEN_REFRESH_COMMAND  Shell command that renews an expired key; runs when the endpoint answers 401
+  HARNESS_DAILY_BUDGET           Daily budget in USD
 
 Config file: ${CONFIG_PATH}`;

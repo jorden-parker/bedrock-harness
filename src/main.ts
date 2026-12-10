@@ -4,8 +4,8 @@ import path from "node:path";
 import { APIError } from "@anthropic-ai/sdk";
 import { Agent, BudgetExceededError } from "./agent.js";
 import { commandLineUsage, parseCommandLine } from "./cli.js";
-import { COMMON_REGIONS, makeClient } from "./client.js";
-import { printRegionCheck, runSlashCommand, slashCommandHelp, type CommandSession } from "./commands.js";
+import { makeClient } from "./client.js";
+import { printModels, runSlashCommand, slashCommandHelp, type CommandSession } from "./commands.js";
 import { loadConfig } from "./config.js";
 import { runSubcommand } from "./install.js";
 import { formatUsd, spentToday } from "./cost.js";
@@ -24,13 +24,8 @@ export async function main(commandLineArguments = process.argv.slice(2), input: 
   }
   if (options.subcommand) return runSubcommand(options.subcommand, options.completionShell);
   if (options.model) process.env.HARNESS_MODEL = options.model;
-  if (options.region) process.env.HARNESS_REGION = options.region;
   const config = loadConfig();
-
-  if (options.checkRegions) {
-    await printRegionCheck(config, COMMON_REGIONS);
-    return;
-  }
+  if (options.listModels) return printModels(config);
 
   const projectRoot = options.projectRoot;
   const systemPrompt = buildSystemPrompt(projectRoot);
@@ -70,33 +65,23 @@ export async function main(commandLineArguments = process.argv.slice(2), input: 
     } catch (error) {
       if (error instanceof BudgetExceededError) printLine(color.yellow(error.message));
       else if (error instanceof APIError) {
-        printLine(color.red(`\nBedrock error ${error.status ?? ""}: ${error.message}`));
+        printLine(color.red(`\nAPI error ${error.status ?? ""}: ${error.message}`));
         if (error.status === 401 || error.status === 403)
-          printLine(color.yellow("Check your key, its region, and that the model is enabled. Try: harness --check-regions"));
-        if (error.status === 404)
-          printLine(color.yellow(`Model ${config.model} may not be available in ${config.region}. Try /model sonnet or --check-regions.`));
+          printLine(color.yellow("Check HARNESS_BASE_URL, your key, and that the endpoint allows this model. Try: harness --models"));
+        if (error.status === 404) printLine(color.yellow(`${endpointHost} may not know the model ${config.model}. Try /models, then /model <id>.`));
       } else printLine(color.red(`\nError: ${(error as Error).message}`));
     }
   };
 
-  const session: CommandSession = {
-    agent: new Agent(makeClient(config), config, systemPrompt, projectRoot, ask),
-    config,
-    projectRoot,
-    send,
-    reconnectToActiveRegion: () => {
-      const { messages, planMode, sessionUsd } = session.agent;
-      session.agent = Object.assign(new Agent(makeClient(config), config, systemPrompt, projectRoot, ask), { messages, planMode, sessionUsd });
-    },
-  };
+  const session: CommandSession = { agent: new Agent(makeClient(config), config, systemPrompt, projectRoot, ask), config, projectRoot, send };
+  const endpointHost = new URL(config.baseURL!).hostname;
 
   const statusLine = () => {
     const { agent } = session;
-    const model = config.model.replace("anthropic.", "");
     const context = agent.lastInputTokens ? ` · ctx ${Math.round(agent.lastInputTokens / 1000)}k` : "";
     const budget = config.dailyBudgetUsd != null ? `/${formatUsd(config.dailyBudgetUsd)}` : "";
     const mode = agent.planMode ? color.magenta(" · PLAN") : "";
-    return color.dim(`${model} · ${config.effort}${context} · session ${formatUsd(agent.sessionUsd)} · today ${formatUsd(spentToday())}${budget}`) + mode;
+    return color.dim(`${config.model} · ${config.effort}${context} · session ${formatUsd(agent.sessionUsd)} · today ${formatUsd(spentToday())}${budget}`) + mode;
   };
   const showPrompt = () => {
     const prompt = `${statusLine()}\n${color.bold(color.cyan("› "))}`;
@@ -120,8 +105,8 @@ export async function main(commandLineArguments = process.argv.slice(2), input: 
     showPrompt();
   });
 
-  printLine(color.bold("Bedrock harness") + color.dim(` · ${projectRoot} · region ${config.region}`));
-  printLine(color.dim("Type /help for commands. Everything you send goes only to Amazon Bedrock."));
+  printLine(color.bold("Harness") + color.dim(` · ${projectRoot} · ${endpointHost}`));
+  printLine(color.dim(`Type /help for commands. Everything you send goes only to ${endpointHost}.`));
   if (!fs.existsSync(path.join(projectRoot, "package.json"))) printLine(color.yellow("No package.json here. Use -C <dir> to point at your project."));
 
   if (options.prompt) await send(options.prompt);

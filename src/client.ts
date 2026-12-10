@@ -1,57 +1,60 @@
-import { AnthropicBedrockMantle } from "@anthropic-ai/bedrock-sdk";
-import { betaRefusalFallbackMiddleware } from "@anthropic-ai/sdk";
+import { exec } from "node:child_process";
+import { promisify } from "node:util";
+import Anthropic, { betaRefusalFallbackMiddleware } from "@anthropic-ai/sdk";
 import type { Config } from "./config.js";
-import { allowedBedrockHosts, installNetGuard } from "./netguard.js";
+import { installNetGuard } from "./netguard.js";
+import { color, printLine } from "./ui.js";
 
-function getToken(): string {
-  const token = process.env.AWS_BEARER_TOKEN_BEDROCK;
-  if (!token) {
-    throw new Error(
-      "AWS_BEARER_TOKEN_BEDROCK is not set. Export your Amazon Bedrock API key first:\n" +
-        "  export AWS_BEARER_TOKEN_BEDROCK=<your key>",
-    );
-  }
-  return token;
+const runShellCommand = promisify(exec);
+const BEARER_PREFIX = "Bearer ";
+
+async function readApiKey(config: Config): Promise<string> {
+  if (!config.apiKeyCommand) return process.env.ANTHROPIC_API_KEY ?? "";
+  const apiKey = (await runShellCommand(config.apiKeyCommand)).stdout.trim();
+  if (!apiKey || apiKey === "null") throw new Error(`The key command printed no key: ${config.apiKeyCommand}`);
+  return apiKey;
 }
 
-export function makeClient(config: Config, region = config.region): AnthropicBedrockMantle {
-  installNetGuard(allowedBedrockHosts(region, config.baseURL));
-  return new AnthropicBedrockMantle({
-    awsRegion: region,
-    ...(config.baseURL ? { baseURL: config.baseURL } : {}),
-    apiKey: getToken(),
+function withKeyInBothAuthHeaders(request: RequestInit | undefined, renewedKey?: string): RequestInit {
+  const headers = new Headers(request?.headers);
+  const apiKey = renewedKey ?? headers.get("authorization")?.slice(BEARER_PREFIX.length) ?? "";
+  headers.set("authorization", BEARER_PREFIX + apiKey);
+  headers.set("x-api-key", apiKey);
+  return { ...request, headers };
+}
+
+async function fetchRenewingAnExpiredKey(config: Config, url: Parameters<typeof fetch>[0], request?: RequestInit): Promise<Response> {
+  const response = await fetch(url, withKeyInBothAuthHeaders(request));
+  if (response.status !== 401 || !config.tokenRefreshCommand) return response;
+  printLine(color.dim("\n[The endpoint rejected the key; running the token refresh command]"));
+  let renewedKey: string;
+  try {
+    await runShellCommand(config.tokenRefreshCommand, { signal: request?.signal ?? undefined });
+    renewedKey = await readApiKey(config);
+  } catch (error) {
+    printLine(color.yellow(`Token refresh failed: ${(error as Error).message.trim()}`));
+    return response;
+  }
+  return fetch(url, withKeyInBothAuthHeaders(request, renewedKey));
+}
+
+export function makeClient(config: Config): Anthropic {
+  if (!config.baseURL)
+    throw new Error("HARNESS_BASE_URL is not set. Point it at the endpoint to talk to:\n  export HARNESS_BASE_URL=https://<your proxy>");
+  if (!config.apiKeyCommand && !process.env.ANTHROPIC_API_KEY)
+    throw new Error("No API key. Set HARNESS_API_KEY_COMMAND or ANTHROPIC_API_KEY:\n  export HARNESS_API_KEY_COMMAND=\"jq -r '<field>' ~/<token file>\"");
+  installNetGuard([new URL(config.baseURL).hostname]);
+  return new Anthropic({
+    baseURL: config.baseURL,
+    apiKey: () => readApiKey(config),
+    fetch: (url, request) => fetchRenewingAnExpiredKey(config, url, request),
     maxRetries: 3,
     middleware: [betaRefusalFallbackMiddleware([{ model: config.fallbackModel }])],
   });
 }
 
-export const COMMON_REGIONS = ["us-east-2", "us-east-1", "us-west-2", "us-west-1", "ca-central-1", "eu-west-1", "eu-central-1", "eu-west-2", "ap-northeast-1", "ap-southeast-2"];
-
-interface RegionResult {
-  region: string;
-  ok: boolean;
-  detail: string;
-}
-
-export async function checkRegions(config: Config, regions: string[]): Promise<RegionResult[]> {
-  const hosts = regions.flatMap((region) => allowedBedrockHosts(region));
-  installNetGuard(hosts);
-  const token = getToken();
-  const results: RegionResult[] = [];
-  for (const region of regions) {
-    const client = new AnthropicBedrockMantle({ awsRegion: region, apiKey: token, maxRetries: 0, timeout: 20_000 });
-    try {
-      await client.messages.create({
-        model: config.model,
-        max_tokens: 16,
-        output_config: { effort: "low" },
-        messages: [{ role: "user", content: "Reply with OK." }],
-      });
-      results.push({ region, ok: true, detail: "works" });
-    } catch (error) {
-      const apiError = error as { status?: number; message?: string };
-      results.push({ region, ok: false, detail: apiError.status ? `HTTP ${apiError.status}: ${(apiError.message ?? "").replace(/\s*\(request_id.*$/, "").slice(0, 100)}` : (apiError.message ?? String(error)).slice(0, 120) });
-    }
-  }
-  return results;
+export async function listModels(config: Config): Promise<string[]> {
+  const modelIds: string[] = [];
+  for await (const model of makeClient(config).models.list()) modelIds.push(model.id);
+  return modelIds;
 }

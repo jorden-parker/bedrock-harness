@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
-import { HOME_DIR, resolveModel, type Config, type ModelPrice } from "./config.js";
+import { HOME_DIR, type Config, type ModelPrice } from "./config.js";
 
 const LEDGER_PATH = path.join(HOME_DIR, "usage.jsonl");
 
@@ -25,7 +25,10 @@ function localDay(date = new Date()): string {
 }
 
 function priceFor(config: Config, model: string): ModelPrice | undefined {
-  return config.prices[model] ?? config.prices[model.replace(/^(global|us|eu)\./, "")];
+  if (config.prices[model]) return config.prices[model];
+  const longestFirst = Object.keys(config.prices).sort((one, other) => other.length - one.length);
+  const pricedModel = longestFirst.find((pricedModelId) => model.includes(pricedModelId));
+  return pricedModel ? config.prices[pricedModel] : undefined;
 }
 
 export function costOf(config: Config, model: string, tokens: { input: number; output: number; cacheWrite: number; cacheRead: number }) {
@@ -47,7 +50,7 @@ function tokenCounts(usage: Record<string, unknown>) {
 export function recordUsage(config: Config, model: string, usage: Usage, project: string): number {
   const iterations = ((usage as Anthropic.Beta.BetaUsage).iterations ?? []) as unknown as Record<string, unknown>[];
   const parts = iterations.length
-    ? iterations.map((iteration) => ({ model: typeof iteration.model === "string" ? resolveModel(iteration.model) : model, ...tokenCounts(iteration) }))
+    ? iterations.map((iteration) => ({ model: typeof iteration.model === "string" ? iteration.model : model, ...tokenCounts(iteration) }))
     : [{ model, ...tokenCounts(usage as unknown as Record<string, unknown>) }];
   fs.mkdirSync(HOME_DIR, { recursive: true });
   let total = 0;
@@ -105,7 +108,7 @@ export function costReport(days = 7): string {
   lines.push(`Today (${today}): ${formatUsd(todaysRecords.reduce((total, record) => total + record.usd, 0))}`);
   for (const [model, totals] of byModel) {
     lines.push(
-      `  ${model.replace("anthropic.", "")}: ${formatUsd(totals.usd)}  ` +
+      `  ${model}: ${formatUsd(totals.usd)}  ` +
         `(in ${totals.input.toLocaleString()}, out ${totals.output.toLocaleString()}, ` +
         `cache read ${totals.cacheRead.toLocaleString()}, cache write ${totals.cacheWrite.toLocaleString()})`,
     );
@@ -119,6 +122,6 @@ export function costReport(days = 7): string {
     const bar = "█".repeat(Math.min(40, Math.round(dayUsd * 4)));
     lines.push(`  ${day}  ${formatUsd(dayUsd).padStart(8)}  ${bar}`);
   }
-  lines.push("", "Estimates from token counts and the prices in your config. Check AWS billing for exact charges.");
+  lines.push("", "Estimates from token counts and the prices in your config. Check your provider's billing for exact charges.");
   return lines.join("\n");
 }
