@@ -21,7 +21,7 @@ export class BlockedConnectionError extends Error {
   }
 }
 
-function hostFromConnectArguments(connectArguments: unknown[]): string | undefined {
+export function hostFromConnectArguments(connectArguments: unknown[]): string | undefined {
   const first = connectArguments[0];
   if (Array.isArray(first)) return hostFromConnectArguments(first);
   if (first && typeof first === "object") {
@@ -30,7 +30,6 @@ function hostFromConnectArguments(connectArguments: unknown[]): string | undefin
     return options.servername || options.host || "localhost";
   }
   if (typeof first === "number") return typeof connectArguments[1] === "string" ? connectArguments[1] : "localhost";
-  if (typeof first === "string") return undefined;
   return undefined;
 }
 

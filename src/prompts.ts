@@ -33,7 +33,7 @@ export function detectStack(root: string): string {
   }
 }
 
-export function loadProjectInstructions(root: string): { file: string; text: string } | null {
+function loadProjectInstructions(root: string): { file: string; text: string } | null {
   for (const fileName of INSTRUCTION_FILES) {
     const filePath = path.join(root, fileName);
     if (fs.existsSync(filePath)) return { file: fileName, text: fs.readFileSync(filePath, "utf8").slice(0, 40_000) };

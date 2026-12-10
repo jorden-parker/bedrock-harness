@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
-import { HOME_DIR, type Config, type ModelPrice } from "./config.js";
+import { HOME_DIR, resolveModel, type Config, type ModelPrice } from "./config.js";
 
 const LEDGER_PATH = path.join(HOME_DIR, "usage.jsonl");
 
-export interface UsageRecord {
+interface UsageRecord {
   ts: string;
   day: string;
   model: string;
@@ -19,7 +19,7 @@ export interface UsageRecord {
 
 type Usage = Anthropic.Beta.BetaUsage | Anthropic.Usage;
 
-export function localDay(date = new Date()): string {
+function localDay(date = new Date()): string {
   const twoDigits = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
 }
@@ -35,28 +35,20 @@ export function costOf(config: Config, model: string, tokens: { input: number; o
   return costUsd * config.priceMultiplier;
 }
 
+function tokenCounts(usage: Record<string, unknown>) {
+  return {
+    input: Number(usage.input_tokens ?? 0),
+    output: Number(usage.output_tokens ?? 0),
+    cacheWrite: Number(usage.cache_creation_input_tokens ?? 0),
+    cacheRead: Number(usage.cache_read_input_tokens ?? 0),
+  };
+}
+
 export function recordUsage(config: Config, model: string, usage: Usage, project: string): number {
-  const iterations = (usage as Anthropic.Beta.BetaUsage).iterations;
-  const parts: { model: string; input: number; output: number; cacheWrite: number; cacheRead: number }[] = [];
-  if (iterations && iterations.length > 0) {
-    for (const iteration of iterations as unknown as Array<Record<string, unknown>>) {
-      parts.push({
-        model: typeof iteration.model === "string" ? (iteration.model.startsWith("anthropic.") ? iteration.model : `anthropic.${iteration.model}`) : model,
-        input: Number(iteration.input_tokens ?? 0),
-        output: Number(iteration.output_tokens ?? 0),
-        cacheWrite: Number(iteration.cache_creation_input_tokens ?? 0),
-        cacheRead: Number(iteration.cache_read_input_tokens ?? 0),
-      });
-    }
-  } else {
-    parts.push({
-      model,
-      input: usage.input_tokens ?? 0,
-      output: usage.output_tokens ?? 0,
-      cacheWrite: usage.cache_creation_input_tokens ?? 0,
-      cacheRead: usage.cache_read_input_tokens ?? 0,
-    });
-  }
+  const iterations = ((usage as Anthropic.Beta.BetaUsage).iterations ?? []) as unknown as Record<string, unknown>[];
+  const parts = iterations.length
+    ? iterations.map((iteration) => ({ model: typeof iteration.model === "string" ? resolveModel(iteration.model) : model, ...tokenCounts(iteration) }))
+    : [{ model, ...tokenCounts(usage as unknown as Record<string, unknown>) }];
   fs.mkdirSync(HOME_DIR, { recursive: true });
   let total = 0;
   const now = new Date();
@@ -69,7 +61,7 @@ export function recordUsage(config: Config, model: string, usage: Usage, project
   return total;
 }
 
-export function readLedger(): UsageRecord[] {
+function readLedger(): UsageRecord[] {
   if (!fs.existsSync(LEDGER_PATH)) return [];
   return fs
     .readFileSync(LEDGER_PATH, "utf8")

@@ -7,6 +7,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 type Tool = Anthropic.Beta.BetaTool;
 
 const MAX_TOOL_OUTPUT_CHARACTERS = 30_000;
+const MAX_SEARCH_MATCHES = 300;
 const IGNORED_DIRECTORIES = new Set(["node_modules", ".git", "dist", "build", ".next", ".turbo", "coverage", ".cache", ".vercel"]);
 
 export const READ_ONLY_TOOLS = new Set(["read_file", "list_files", "search", "explore"]);
@@ -175,7 +176,7 @@ function walk(root: string, directory: string, files: string[], limit = 5000) {
   entries.sort((left, right) => left.name.localeCompare(right.name));
   for (const entry of entries) {
     if (files.length >= limit) return;
-    if (entry.name.startsWith(".") && entry.name !== ".env.example" && entry.isDirectory()) continue;
+    if (entry.name.startsWith(".") && entry.isDirectory()) continue;
     if (IGNORED_DIRECTORIES.has(entry.name)) continue;
     const fullPath = path.join(directory, entry.name);
     if (entry.isDirectory()) walk(root, fullPath, files, limit);
@@ -219,24 +220,22 @@ export function search(root: string, pattern: string, directory?: string, filePa
   const files = listFiles(root, directory, filePattern);
   const hits: string[] = [];
   for (const file of files) {
-    const fullPath = path.join(root, file);
+    if (hits.length >= MAX_SEARCH_MATCHES) break;
     let text: string;
     try {
-      const buffer = fs.readFileSync(fullPath);
+      const buffer = fs.readFileSync(path.join(root, file));
       if (buffer.length > 2_000_000 || buffer.subarray(0, 8000).includes(0)) continue;
       text = buffer.toString("utf8");
     } catch {
       continue;
     }
-    const lines = text.split("\n");
-    for (let index = 0; index < lines.length; index++) {
-      if (regex.test(lines[index])) {
-        hits.push(`${file}:${index + 1}: ${lines[index].trim().slice(0, 300)}`);
-        if (hits.length >= 300) return truncate(hits.join("\n") + "\n[stopped after 300 matches]");
-      }
-    }
+    text.split("\n").forEach((line, index) => {
+      if (regex.test(line)) hits.push(`${file}:${index + 1}: ${line.trim().slice(0, 300)}`);
+    });
   }
-  return hits.length ? truncate(hits.join("\n")) : "No matches.";
+  if (hits.length === 0) return "No matches.";
+  if (hits.length < MAX_SEARCH_MATCHES) return truncate(hits.join("\n"));
+  return truncate(`${hits.slice(0, MAX_SEARCH_MATCHES).join("\n")}\n[stopped after ${MAX_SEARCH_MATCHES} matches]`);
 }
 
 export function writeFile(root: string, relativePath: string, content: string): string {

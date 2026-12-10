@@ -1,12 +1,17 @@
+import "./isolatedHome.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import https from "node:https";
-import { installNetGuard, BlockedConnectionError } from "../src/netguard.ts";
-import { confine, editFile, listFiles, ToolError } from "../src/tools.ts";
-import { costOf, DEFAULT_PRICES_FOR_TEST } from "./helpers.ts";
+import { CONFIG_PATH, DEFAULT_PRICES, loadConfig, saveConfig, type Config } from "../src/config.ts";
+import { costOf, costReport, recordUsage, spentToday } from "../src/cost.ts";
+import { installNetGuard, hostFromConnectArguments, BlockedConnectionError } from "../src/netguard.ts";
+import { detectStack } from "../src/prompts.ts";
+import { confine, editFile, listFiles, search, ToolError } from "../src/tools.ts";
+
+const temporaryProject = () => fs.mkdtempSync(path.join(os.tmpdir(), "harness-"));
 
 test("network guard blocks every host except Bedrock", async () => {
   installNetGuard(["bedrock-mantle.us-east-2.api.aws"]);
@@ -16,14 +21,14 @@ test("network guard blocks every host except Bedrock", async () => {
 });
 
 test("tool paths are confined to the project root", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "harness-"));
+  const root = temporaryProject();
   assert.throws(() => confine(root, "../outside.txt"), ToolError);
   assert.throws(() => confine(root, "/etc/passwd"), ToolError);
   assert.equal(confine(root, "src/a.ts"), path.join(root, "src/a.ts"));
 });
 
 test("edit_file requires a unique match", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "harness-"));
+  const root = temporaryProject();
   fs.writeFileSync(path.join(root, "a.ts"), "x\nx\n");
   assert.throws(() => editFile(root, "a.ts", "x", "y"), ToolError);
   editFile(root, "a.ts", "x", "y", true);
@@ -31,7 +36,7 @@ test("edit_file requires a unique match", () => {
 });
 
 test("list_files skips node_modules and filters by pattern", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "harness-"));
+  const root = temporaryProject();
   fs.mkdirSync(path.join(root, "node_modules/pkg"), { recursive: true });
   fs.mkdirSync(path.join(root, "src/components"), { recursive: true });
   fs.writeFileSync(path.join(root, "node_modules/pkg/index.js"), "");
@@ -42,8 +47,90 @@ test("list_files skips node_modules and filters by pattern", () => {
 });
 
 test("cost uses per-model prices and the multiplier", () => {
-  const config = { prices: DEFAULT_PRICES_FOR_TEST, priceMultiplier: 1 };
+  const config = { prices: DEFAULT_PRICES, priceMultiplier: 1 } as Config;
   const costUsd = costOf(config, "anthropic.claude-opus-5-5", { input: 1_000_000, output: 0, cacheWrite: 0, cacheRead: 0 });
   assert.equal(costUsd, 4);
   assert.equal(Math.abs(costOf({ ...config, priceMultiplier: 1.1 }, "anthropic.claude-opus-5-5", { input: 0, output: 1_000_000, cacheWrite: 0, cacheRead: 0 }) - 22) < 1e-9, true);
+});
+
+test("the connection host is read from every socket connect call shape", () => {
+  assert.equal(hostFromConnectArguments([443, "example.com"]), "example.com");
+  assert.equal(hostFromConnectArguments([443]), "localhost");
+  assert.equal(hostFromConnectArguments([{ host: "10.0.0.1", servername: "example.com" }]), "example.com");
+  assert.equal(hostFromConnectArguments([{ port: 443 }]), "localhost");
+  assert.equal(hostFromConnectArguments([[{ host: "example.com" }, null]]), "example.com");
+  assert.equal(hostFromConnectArguments([{ path: "/tmp/agent.sock" }]), undefined);
+  assert.equal(hostFromConnectArguments(["/tmp/agent.sock"]), undefined);
+});
+
+test("search reports matches as path:line: text and stops after 300", () => {
+  const root = temporaryProject();
+  fs.mkdirSync(path.join(root, "src"));
+  fs.writeFileSync(path.join(root, "notes.md"), "alpha\n");
+  fs.writeFileSync(path.join(root, "src/a.ts"), "const alpha = 1;\n  const beta = 2;\n");
+  fs.writeFileSync(path.join(root, "image.bin"), Buffer.from([0, 1, 2]));
+  assert.equal(search(root, "alpha"), "notes.md:1: alpha\nsrc/a.ts:1: const alpha = 1;");
+  assert.equal(search(root, "beta", undefined, "*.ts"), "src/a.ts:2: const beta = 2;");
+  assert.equal(search(root, "alpha", "src"), "src/a.ts:1: const alpha = 1;");
+  assert.equal(search(root, "gamma"), "No matches.");
+  assert.throws(() => search(root, "("), ToolError);
+  fs.writeFileSync(path.join(root, "many.txt"), "hit\n".repeat(301));
+  const limited = search(root, "hit").split("\n");
+  assert.equal(limited.length, 301);
+  assert.equal(limited[299], "many.txt:300: hit");
+  assert.equal(limited[300], "[stopped after 300 matches]");
+});
+
+test("the stack summary names the package manager, notable dependencies and scripts", () => {
+  const root = temporaryProject();
+  assert.equal(detectStack(root), "No package.json found in the project root.");
+  fs.writeFileSync(path.join(root, "package.json"), "{ not json");
+  assert.equal(detectStack(root), "package.json could not be parsed.");
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "site", dependencies: { react: "^19.0.0", leftpad: "1.0.0" }, devDependencies: { vite: "^7.0.0" }, scripts: { dev: "vite", test: "vitest" } }));
+  fs.writeFileSync(path.join(root, "bun.lock"), "");
+  assert.equal(
+    detectStack(root),
+    ["package.json name: site", "Package manager: bun (use it for installs and scripts)", "Notable dependencies: react@^19.0.0, vite@^7.0.0", "package.json scripts: dev, test"].join("\n"),
+  );
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ packageManager: "yarn@4.1.0" }));
+  assert.equal(detectStack(root), "package.json name: (none)\nPackage manager: yarn (use it for installs and scripts)");
+});
+
+test("config merges the saved file with defaults and environment overrides", () => {
+  for (const name of ["HARNESS_REGION", "HARNESS_BASE_URL", "HARNESS_DAILY_BUDGET"]) delete process.env[name];
+  process.env.AWS_REGION = "ap-southeast-2";
+  process.env.HARNESS_MODEL = "sonnet";
+  assert.equal(loadConfig().region, "ap-southeast-2");
+  saveConfig({ region: "eu-west-1", prices: { "anthropic.custom": { input: 1, output: 2, cacheWrite: 3, cacheRead: 4 } } });
+  saveConfig({ dailyBudgetUsd: 5 });
+  const config = loadConfig();
+  assert.equal(config.region, "eu-west-1");
+  assert.equal(config.model, "anthropic.claude-sonnet-5-5");
+  assert.equal(config.dailyBudgetUsd, 5);
+  assert.equal(config.effort, "medium");
+  assert.deepEqual(Object.keys(config.prices).sort(), [...Object.keys(DEFAULT_PRICES), "anthropic.custom"].sort());
+  process.env.HARNESS_REGION = "us-west-2";
+  process.env.HARNESS_DAILY_BUDGET = "12.5";
+  assert.deepEqual([loadConfig().region, loadConfig().dailyBudgetUsd], ["us-west-2", 12.5]);
+  fs.writeFileSync(CONFIG_PATH, "{ not json");
+  assert.throws(() => loadConfig(), /Could not parse/);
+  fs.rmSync(CONFIG_PATH);
+  for (const name of ["HARNESS_REGION", "HARNESS_MODEL", "HARNESS_DAILY_BUDGET", "AWS_REGION"]) delete process.env[name];
+});
+
+test("usage is recorded per model iteration and totalled for today", () => {
+  const config = { prices: DEFAULT_PRICES, priceMultiplier: 1 } as Config;
+  const closeTo = (actual: number, expected: number) => assert.equal(Math.abs(actual - expected) < 1e-9, true, `${actual} is not ${expected}`);
+  const iterations = [
+    { model: "claude-haiku-5-5", input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 1_000_000 },
+    { input_tokens: 1_000_000 },
+  ];
+  closeTo(recordUsage(config, "anthropic.claude-opus-5-5", { input_tokens: 0, output_tokens: 0, iterations } as never, "site"), 0.1 + 0.01 + 4);
+  closeTo(recordUsage(config, "us.anthropic.claude-sonnet-5-5", { input_tokens: 500_000, output_tokens: 100_000, cache_creation_input_tokens: null } as never, "site"), 1 + 1);
+  closeTo(spentToday(), 6.11);
+  const report = costReport(2);
+  assert.match(report, /^Today \(\d{4}-\d{2}-\d{2}\): \$6\.11$/m);
+  assert.match(report, /claude-haiku-5-5: \$0\.11 {2}\(in 1,000,000, out 0, cache read 1,000,000, cache write 0\)/);
+  assert.match(report, /us\.claude-sonnet-5-5: \$2\.00/);
+  assert.match(report, /Last 2 days:/);
 });

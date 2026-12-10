@@ -24,11 +24,38 @@ import path from "node:path";
 type MessageParam = Anthropic.Beta.BetaMessageParam;
 type ToolResult = Anthropic.Beta.BetaToolResultBlockParam;
 type ToolUse = Anthropic.Beta.BetaToolUseBlock;
+type ToolInput = Record<string, any>;
 
-export type Ask = (question: string) => Promise<string>;
+type Ask = (question: string) => Promise<string>;
 
 const BETAS: Anthropic.Beta.AnthropicBeta[] = ["compact-2026-01-12"];
 const MAX_TURN_STEPS = 60;
+const STOP_REASONS_THAT_CONTINUE_THE_TURN = new Set<string | null>(["pause_turn", "compaction"]);
+const CUT_OFF_BY_MAX_TOKENS = "Your output hit max_tokens and this tool call was cut off. Split the work into smaller steps.";
+
+const readOnlyToolRunners: Record<string, (root: string, input: ToolInput) => string> = {
+  read_file: (root, input) => readFile(root, input.path, input.offset, input.limit),
+  list_files: (root, input) => {
+    const files = listFiles(root, input.path, input.pattern);
+    const listed = files.slice(0, 1000).join("\n") || "No files.";
+    return files.length > 1000 ? `${listed}\n[${files.length - 1000} more]` : listed;
+  },
+  search: (root, input) => search(root, input.pattern, input.path, input.file_pattern),
+};
+
+const blockStartPrinters: Record<string, (block: any) => unknown> = {
+  thinking: () => print(color.dim("\n✻ ")),
+  text: ensureNewline,
+  compaction: () => printLine(color.dim("\n[Compacting earlier conversation to save tokens...]")),
+  fallback: (block) => printLine(color.yellow(`\n[Main model declined; continuing on ${block.to.model}]`)),
+};
+
+function printStreamEvent(event: Anthropic.Beta.BetaRawMessageStreamEvent) {
+  if (event.type === "content_block_start") return blockStartPrinters[event.content_block.type]?.(event.content_block);
+  if (event.type !== "content_block_delta") return;
+  if (event.delta.type === "thinking_delta") print(color.dim(event.delta.thinking));
+  else if (event.delta.type === "text_delta") print(event.delta.text);
+}
 
 export class BudgetExceededError extends Error {}
 
@@ -95,27 +122,15 @@ export class Agent {
           printLine(color.red("\nThe model declined this request."));
           return;
         }
-        if (message.stop_reason === "pause_turn" || message.stop_reason === "compaction") continue;
+        if (STOP_REASONS_THAT_CONTINUE_THE_TURN.has(message.stop_reason)) continue;
 
+        const cutOff = message.stop_reason === "max_tokens";
         const toolUses = message.content.filter((block): block is ToolUse => block.type === "tool_use");
         if (toolUses.length === 0) {
-          if (message.stop_reason === "max_tokens") printLine(color.yellow("\n[Reply hit the max_tokens limit.]"));
+          if (cutOff) printLine(color.yellow("\n[Reply hit the max_tokens limit.]"));
           return;
         }
-        if (message.stop_reason === "max_tokens") {
-          this.messages.push({
-            role: "user",
-            content: toolUses.map((toolUse) => ({
-              type: "tool_result" as const,
-              tool_use_id: toolUse.id,
-              is_error: true,
-              content: "Your output hit max_tokens and this tool call was cut off. Split the work into smaller steps.",
-            })),
-          });
-          continue;
-        }
-        const results = await this.runTools(toolUses);
-        this.messages.push({ role: "user", content: results });
+        this.messages.push({ role: "user", content: await this.runTools(toolUses, cutOff) });
         if (this.abort.signal.aborted) return;
       }
       printLine(color.yellow(`\n[Stopped after ${MAX_TURN_STEPS} steps. Say "continue" to keep going.]`));
@@ -144,32 +159,7 @@ export class Agent {
         { signal, fallbackState: this.fallbackState },
       );
 
-      let inThinking = false;
-      let printedText = false;
-      stream.on("streamEvent", (event) => {
-        if (event.type === "content_block_start") {
-          const block = event.content_block;
-          if (block.type === "thinking") {
-            inThinking = true;
-            print(color.dim("\n✻ "));
-          } else if (block.type === "text") {
-            if (inThinking || printedText) print("\n");
-            inThinking = false;
-          } else if (block.type === "tool_use") {
-            inThinking = false;
-          } else if (block.type === "compaction") {
-            printLine(color.dim("\n[Compacting earlier conversation to save tokens...]"));
-          } else if (block.type === "fallback") {
-            printLine(color.yellow(`\n[Main model declined; continuing on ${block.to.model}]`));
-          }
-        } else if (event.type === "content_block_delta") {
-          if (event.delta.type === "thinking_delta") print(color.dim(event.delta.thinking));
-          else if (event.delta.type === "text_delta") {
-            printedText = true;
-            print(event.delta.text);
-          }
-        }
-      });
+      stream.on("streamEvent", printStreamEvent);
 
       let message: Anthropic.Beta.BetaMessage;
       try {
@@ -206,11 +196,13 @@ export class Agent {
     return answer === "y" || answer === "yes";
   }
 
-  private async runTools(toolUses: ToolUse[]): Promise<ToolResult[]> {
+  private async runTools(toolUses: ToolUse[], cutOff: boolean): Promise<ToolResult[]> {
     const results: ToolResult[] = [];
     for (const toolUse of toolUses) {
-      if (this.abort?.signal.aborted) {
-        results.push({ type: "tool_result", tool_use_id: toolUse.id, is_error: true, content: "Interrupted by the user." });
+      const interrupted = this.abort?.signal.aborted ? "Interrupted by the user." : undefined;
+      const reasonNotToRun = cutOff ? CUT_OFF_BY_MAX_TOKENS : interrupted;
+      if (reasonNotToRun) {
+        results.push({ type: "tool_result", tool_use_id: toolUse.id, is_error: true, content: reasonNotToRun });
         continue;
       }
       try {
@@ -225,6 +217,51 @@ export class Agent {
     return results;
   }
 
+  private toolRunners: Record<string, (input: ToolInput) => string | Promise<string>> = {
+    read_file: (input) => {
+      printLine(color.dim(`  → read ${input.path}${input.offset ? `:${input.offset}` : ""}`));
+      return readOnlyToolRunners.read_file(this.root, input);
+    },
+    list_files: (input) => {
+      printLine(color.dim(`  → list ${input.path ?? "."}${input.pattern ? ` (${input.pattern})` : ""}`));
+      return readOnlyToolRunners.list_files(this.root, input);
+    },
+    search: (input) => {
+      printLine(color.dim(`  → search /${input.pattern}/${input.file_pattern ? ` in ${input.file_pattern}` : ""}`));
+      return readOnlyToolRunners.search(this.root, input);
+    },
+    write_file: async (input) => {
+      confine(this.root, input.path);
+      const lines: string[] = input.content.split("\n");
+      const more = lines.length > 30 ? color.dim(`\n  ... (${lines.length} lines total)`) : "";
+      const approved = await this.approve(`\n${color.cyan(`✎ Write ${input.path}`)}\n${color.dim(lines.slice(0, 30).join("\n"))}${more}`, "edit");
+      if (!approved) return "The user declined this write.";
+      const result = writeFile(this.root, input.path, input.content);
+      printLine(color.green(`  ✓ ${result}`));
+      return result;
+    },
+    edit_file: async (input) => {
+      confine(this.root, input.path);
+      const approved = await this.approve(`\n${color.cyan(`✎ Edit ${input.path}`)}\n${colorDiff(editPreview(input.old_string, input.new_string))}`, "edit");
+      if (!approved) return "The user declined this edit.";
+      const result = editFile(this.root, input.path, input.old_string, input.new_string, input.replace_all);
+      printLine(color.green(`  ✓ ${result}`));
+      return result;
+    },
+    run_command: async (input) => {
+      const approved = await this.approve(`\n${color.cyan("$ " + input.command)}`, "command");
+      if (!approved) return "The user declined to run this command.";
+      const result = await runCommand(this.root, input.command, input.timeout_seconds, this.abort?.signal);
+      const tail = result.split("\n").slice(-8).join("\n");
+      printLine(color.dim(tail.replace(/^/gm, "  ")));
+      return result;
+    },
+    explore: (input) => {
+      printLine(color.dim(`  → explore (${this.config.exploreModel.replace("anthropic.", "")}): ${input.question}`));
+      return this.explore(input.question);
+    },
+  };
+
   private async runTool(toolUse: ToolUse): Promise<string> {
     const schema = TOOL_INPUT_SCHEMAS[toolUse.name];
     if (!schema) throw new ToolError(`Unknown tool ${toolUse.name}`);
@@ -232,63 +269,16 @@ export class Agent {
     if (!parsed.success) {
       throw new ToolError(`Invalid input for ${toolUse.name}: ${parsed.error.message}. Raw: ${JSON.stringify(toolUse.input).slice(0, 500)}`);
     }
-    const input = parsed.data as any;
-    const root = this.root;
-
-    if (this.planMode && !READ_ONLY_TOOLS.has(toolUse.name)) {
-      const planPath = toolUse.name === "write_file" ? String(input.path).replace(/\\/g, "/") : "";
-      if (!(toolUse.name === "write_file" && planPath.startsWith("plans/"))) {
-        throw new ToolError("Plan mode is on: only reading and writing the plan under plans/ is allowed.");
-      }
+    const input = parsed.data as ToolInput;
+    const writesPlan = toolUse.name === "write_file" && String(input.path).replace(/\\/g, "/").startsWith("plans/");
+    if (this.planMode && !READ_ONLY_TOOLS.has(toolUse.name) && !writesPlan) {
+      throw new ToolError("Plan mode is on: only reading and writing the plan under plans/ is allowed.");
     }
-
-    switch (toolUse.name) {
-      case "read_file":
-        printLine(color.dim(`  → read ${input.path}${input.offset ? `:${input.offset}` : ""}`));
-        return readFile(root, input.path, input.offset, input.limit);
-      case "list_files": {
-        printLine(color.dim(`  → list ${input.path ?? "."}${input.pattern ? ` (${input.pattern})` : ""}`));
-        const files = listFiles(root, input.path, input.pattern);
-        return files.length ? files.slice(0, 1000).join("\n") + (files.length > 1000 ? `\n[${files.length - 1000} more]` : "") : "No files.";
-      }
-      case "search":
-        printLine(color.dim(`  → search /${input.pattern}/${input.file_pattern ? ` in ${input.file_pattern}` : ""}`));
-        return search(root, input.pattern, input.path, input.file_pattern);
-      case "write_file": {
-        confine(root, input.path);
-        const preview = input.content.split("\n").slice(0, 30).join("\n");
-        const more = input.content.split("\n").length > 30 ? color.dim(`\n  ... (${input.content.split("\n").length} lines total)`) : "";
-        const approved = await this.approve(`\n${color.cyan(`✎ Write ${input.path}`)}\n${color.dim(preview)}${more}`, "edit");
-        if (!approved) return "The user declined this write.";
-        const result = writeFile(root, input.path, input.content);
-        printLine(color.green(`  ✓ ${result}`));
-        return result;
-      }
-      case "edit_file": {
-        confine(root, input.path);
-        const approved = await this.approve(`\n${color.cyan(`✎ Edit ${input.path}`)}\n${colorDiff(editPreview(input.old_string, input.new_string))}`, "edit");
-        if (!approved) return "The user declined this edit.";
-        const result = editFile(root, input.path, input.old_string, input.new_string, input.replace_all);
-        printLine(color.green(`  ✓ ${result}`));
-        return result;
-      }
-      case "run_command": {
-        const approved = await this.approve(`\n${color.cyan("$ " + input.command)}`, "command");
-        if (!approved) return "The user declined to run this command.";
-        const result = await runCommand(root, input.command, input.timeout_seconds, this.abort?.signal);
-        const tail = result.split("\n").slice(-8).join("\n");
-        printLine(color.dim(tail.replace(/^/gm, "  ")));
-        return result;
-      }
-      case "explore":
-        printLine(color.dim(`  → explore (${this.config.exploreModel.replace("anthropic.", "")}): ${input.question}`));
-        return this.explore(input.question);
-    }
-    throw new ToolError(`Unknown tool ${toolUse.name}`);
+    return this.toolRunners[toolUse.name](input);
   }
 
   private async explore(question: string): Promise<string> {
-    const tools = TOOL_DEFINITIONS.filter((tool) => ["read_file", "list_files", "search"].includes(tool.name)).map((tool) => {
+    const tools = TOOL_DEFINITIONS.filter((tool) => Object.hasOwn(readOnlyToolRunners, tool.name)).map((tool) => {
       const { eager_input_streaming: _eagerInputStreaming, ...rest } = tool;
       return rest;
     });
@@ -326,12 +316,8 @@ export class Agent {
       const results: ToolResult[] = [];
       for (const toolUse of toolUses) {
         try {
-          const input = TOOL_INPUT_SCHEMAS[toolUse.name].parse(toolUse.input) as Record<string, string | number | undefined>;
-          let content: string;
-          if (toolUse.name === "read_file") content = readFile(this.root, input.path as string, input.offset as number, input.limit as number);
-          else if (toolUse.name === "list_files") content = listFiles(this.root, input.path as string, input.pattern as string).slice(0, 1000).join("\n") || "No files.";
-          else content = search(this.root, input.pattern as string, input.path as string, input.file_pattern as string);
-          results.push({ type: "tool_result", tool_use_id: toolUse.id, content });
+          const input = TOOL_INPUT_SCHEMAS[toolUse.name].parse(toolUse.input) as ToolInput;
+          results.push({ type: "tool_result", tool_use_id: toolUse.id, content: readOnlyToolRunners[toolUse.name](this.root, input) });
         } catch (error) {
           results.push({ type: "tool_result", tool_use_id: toolUse.id, is_error: true, content: (error as Error).message });
         }

@@ -3,7 +3,7 @@ import { betaRefusalFallbackMiddleware } from "@anthropic-ai/sdk";
 import type { Config } from "./config.js";
 import { allowedBedrockHosts, installNetGuard } from "./netguard.js";
 
-export function getToken(): string {
+function getToken(): string {
   const token = process.env.AWS_BEARER_TOKEN_BEDROCK;
   if (!token) {
     throw new Error(
@@ -27,7 +27,7 @@ export function makeClient(config: Config, region = config.region): AnthropicBed
 
 export const COMMON_REGIONS = ["us-east-2", "us-east-1", "us-west-2", "us-west-1", "ca-central-1", "eu-west-1", "eu-central-1", "eu-west-2", "ap-northeast-1", "ap-southeast-2"];
 
-export interface RegionResult {
+interface RegionResult {
   region: string;
   ok: boolean;
   detail: string;
