@@ -86,6 +86,7 @@ test("without a key command the key comes from ANTHROPIC_API_KEY", async (contex
 test("a client is refused without a base URL or without any source for the key", () => {
   delete process.env.ANTHROPIC_API_KEY;
   assert.throws(() => makeClient(configFor({ apiKeyCommand: "echo key" })), /HARNESS_BASE_URL is not set/);
+  assert.throws(() => makeClient(configFor({ baseURL: "proxy.example.test", apiKeyCommand: "echo key" })), /HARNESS_BASE_URL is not a valid URL: proxy\.example\.test\n.*https:\/\//);
   assert.throws(() => makeClient(configFor({ baseURL: "http://127.0.0.1:9" })), /HARNESS_API_KEY_COMMAND or ANTHROPIC_API_KEY/);
 });
 

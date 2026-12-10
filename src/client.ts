@@ -41,6 +41,8 @@ async function fetchRenewingAnExpiredKey(config: Config, url: Parameters<typeof 
 export function makeClient(config: Config): Anthropic {
   if (!config.baseURL)
     throw new Error("HARNESS_BASE_URL is not set. Point it at the endpoint to talk to:\n  export HARNESS_BASE_URL=https://<your proxy>");
+  if (!URL.canParse(config.baseURL))
+    throw new Error(`HARNESS_BASE_URL is not a valid URL: ${config.baseURL}\nInclude the scheme, for example https://proxy.example.com`);
   if (!config.apiKeyCommand && !process.env.ANTHROPIC_API_KEY)
     throw new Error("No API key. Set HARNESS_API_KEY_COMMAND or ANTHROPIC_API_KEY:\n  export HARNESS_API_KEY_COMMAND=\"jq -r '<field>' ~/<token file>\"");
   installNetGuard([new URL(config.baseURL).hostname]);
