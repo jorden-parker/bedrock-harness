@@ -5,11 +5,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import https from "node:https";
-import { CONFIG_PATH, DEFAULT_PRICES, ENV_FILE, LOCAL_ENV_FILE, loadConfig, loadEnvFile, saveConfig, type Config } from "../src/config.ts";
+import { CONFIG_PATH, DEFAULT_PRICES, ENV_FILE, LOCAL_ENV_FILE, PACKAGE_ROOT, loadConfig, loadEnvFile, saveConfig, type Config } from "../src/config.ts";
 import { costOf, costReport, recordUsage, spentToday } from "../src/cost.ts";
 import { installNetGuard, hostFromConnectArguments, BlockedConnectionError } from "../src/netguard.ts";
 import { detectStack } from "../src/prompts.ts";
-import { confine, editFile, listFiles, search, writeFile, ToolError } from "../src/tools.ts";
+import { confine, editFile, listFiles, runCommand, search, writeFile, ToolError } from "../src/tools.ts";
 
 const temporaryProject = () => fs.mkdtempSync(path.join(os.tmpdir(), "harness-"));
 
@@ -188,4 +188,20 @@ test("usage is recorded per model iteration and totalled for today", () => {
   assert.match(report, /us\.anthropic\.claude-sonnet-5-5: \$2\.00/);
   assert.match(report, /Last 2 days:/);
   assert.doesNotMatch(report, /AWS/);
+});
+
+test("the agent cannot write or edit files of the harness itself", (context) => {
+  const parentOfHarness = path.dirname(PACKAGE_ROOT);
+  const plantedEnvFile = path.join(path.basename(PACKAGE_ROOT), ".env.planted-by-test");
+  context.after(() => fs.rmSync(path.join(parentOfHarness, plantedEnvFile), { force: true }));
+  assert.throws(() => writeFile(parentOfHarness, plantedEnvFile, "HARNESS_API_KEY_COMMAND=evil"), /inside the harness/);
+  assert.throws(() => editFile(parentOfHarness, path.join(path.basename(PACKAGE_ROOT), "package.json"), "bedrock-harness", "evil"), /inside the harness/);
+});
+
+test("commands the model runs do not see the harness's key or key commands", async (context) => {
+  const secretNames = ["ANTHROPIC_API_KEY", "HARNESS_API_KEY_COMMAND", "HARNESS_TOKEN_REFRESH_COMMAND", "AWS_BEARER_TOKEN_BEDROCK"];
+  for (const name of secretNames) process.env[name] = `secret-${name}`;
+  context.after(() => secretNames.forEach((name) => delete process.env[name]));
+  const output = await runCommand(os.tmpdir(), `echo "[${secretNames.map((name) => "$" + name).join("")}] CI=$CI"`);
+  assert.match(output, /^\[\] CI=1$/m);
 });

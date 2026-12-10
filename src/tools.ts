@@ -3,6 +3,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import type Anthropic from "@anthropic-ai/sdk";
+import { PACKAGE_ROOT } from "./config.js";
 
 type Tool = Anthropic.Beta.BetaTool;
 
@@ -242,8 +243,19 @@ export function search(root: string, pattern: string, directory?: string, filePa
   return truncate(`${hits.slice(0, MAX_SEARCH_MATCHES).join("\n")}\n[stopped after ${MAX_SEARCH_MATCHES} matches]`);
 }
 
-export function writeFile(root: string, relativePath: string, content: string): string {
+const SECRET_VARIABLES = ["ANTHROPIC_API_KEY", "HARNESS_API_KEY_COMMAND", "HARNESS_TOKEN_REFRESH_COMMAND", "AWS_BEARER_TOKEN_BEDROCK"];
+
+function confineWritable(root: string, relativePath: string): string {
   const file = confine(root, relativePath);
+  let deepestExistingPath = file;
+  while (!fs.existsSync(deepestExistingPath)) deepestExistingPath = path.dirname(deepestExistingPath);
+  if (!leavesDirectory(path.relative(fs.realpathSync(PACKAGE_ROOT), fs.realpathSync(deepestExistingPath))))
+    throw new ToolError(`Path "${relativePath}" is inside the harness itself, which the agent may not change.`);
+  return file;
+}
+
+export function writeFile(root: string, relativePath: string, content: string): string {
+  const file = confineWritable(root, relativePath);
   const existed = fs.existsSync(file);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
@@ -251,7 +263,7 @@ export function writeFile(root: string, relativePath: string, content: string): 
 }
 
 export function editFile(root: string, relativePath: string, oldString: string, newString: string, replaceAll = false): string {
-  const file = confine(root, relativePath);
+  const file = confineWritable(root, relativePath);
   if (!fs.existsSync(file)) throw new ToolError(`File not found: ${relativePath}`);
   const text = fs.readFileSync(file, "utf8");
   const count = text.split(oldString).length - 1;
@@ -276,7 +288,7 @@ export function runCommand(root: string, command: string, timeoutSeconds = 120, 
     const isWindows = process.platform === "win32";
     const child = spawn(isWindows ? "cmd.exe" : "bash", isWindows ? ["/d", "/s", "/c", command] : ["-lc", command], {
       cwd: root,
-      env: { ...process.env, CI: "1", FORCE_COLOR: "0" },
+      env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !SECRET_VARIABLES.includes(name))), CI: "1", FORCE_COLOR: "0" },
       signal,
     });
     let output = "";
