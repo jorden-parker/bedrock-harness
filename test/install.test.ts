@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { commandLineFlags, parseCommandLine, subcommands } from "../src/cli.ts";
 import { completionScript, completionShells, install, uninstall, update } from "../src/install.ts";
+import { main } from "../src/main.ts";
 
 const temporaryHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "harness-home-"));
 const launcherIn = (home: string) => path.join(home, ".local", "bin", "harness");
@@ -65,4 +66,13 @@ test("update pulls, reinstalls dependencies, then reinstalls the launcher, stopp
     }),
   );
   assert.deepEqual(attempted, ["git"]);
+});
+
+test("harness completions prints the script for the named shell and rejects unknown shells", async (context) => {
+  const printed: string[] = [];
+  const writeToStdout = process.stdout.write.bind(process.stdout) as (chunk: unknown) => boolean;
+  context.mock.method(process.stdout, "write", (chunk: unknown) => (typeof chunk === "string" ? printed.push(chunk) > 0 : writeToStdout(chunk)));
+  await main(["completions", "fish"]);
+  assert.equal(printed.join(""), completionScript("fish"));
+  await assert.rejects(main(["completions", "tcsh"]), /Usage: harness completions bash\|zsh\|fish/);
 });
