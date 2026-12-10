@@ -102,7 +102,7 @@ Export them in your shell, or write them to a file in the `bedrock-harness` fold
 
 - Each command reads only its own file, so a value missing from `.env.local` is never filled in from `.env`.
 - An exported variable wins over the file, and the file wins over `config.json`.
-- Both files are ignored by git. `.env` is read wherever you run `harness` from.
+- Both files are ignored by git. They are read from the `bedrock-harness` folder, whichever folder you run `harness` from.
 - A `.env` in the project you are working on is never read, because it could point the harness at another endpoint or make it run a command.
 
 ### `config.json`
@@ -152,6 +152,8 @@ Costs are estimates: token counts from each response, times the price of the mod
 - The harness only connects to the host in `HARNESS_BASE_URL`, over HTTPS (plain HTTP is allowed for localhost only). This is enforced in-process by `src/netguard.ts`. Your key command and token refresh command are separate processes, so the guard doesn't apply to them.
 - Your key is passed straight to the Anthropic client. The harness never writes it to disk or logs it.
 - The model can't reach the internet itself, because there are no web tools. Commands it runs through `run_command` execute in your shell (for example `pnpm test`) and need your approval, so read each one before saying yes, and keep `/auto commands` off if that matters to you.
+- Commands from `run_command` don't get `ANTHROPIC_API_KEY`, `HARNESS_API_KEY_COMMAND`, `HARNESS_TOKEN_REFRESH_COMMAND` or `AWS_BEARER_TOKEN_BEDROCK`. They are separate processes, so the network guard doesn't cover them. A command that reads your token file directly can still see the key.
+- The model can't write or edit files inside the `bedrock-harness` folder, even when your project contains it. So it can't plant settings in `.env` or change the harness's code.
 - Mockups are told to use no external resources, so opening one in a browser doesn't load anything from the internet.
 - If the main model declines a request, the SDK retries it on a fallback model (`fallbackModel`, Claude Opus 4.8 by default). That retry also goes only to your endpoint.
 
