@@ -1,0 +1,34 @@
+{
+  "name": "bedrock-harness",
+  "version": "0.1.0",
+  "description": "A lightweight, cost-aware coding agent for web developers that talks only to Amazon Bedrock",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p .",
+    "dev": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "prepare": "npm run build",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/bedrock-sdk": "^1.3.0",
+    "@anthropic-ai/sdk": "^1.19.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "bin": {
+    "harness": "dist/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist"
+  ]
+}
