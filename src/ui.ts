@@ -1,6 +1,6 @@
 const tty = process.stdout.isTTY && !process.env.NO_COLOR;
 const wrap = (code: number, reset = 39) => (s: string) => (tty ? `\x1b[${code}m${s}\x1b[${reset}m` : s);
-export const c = {
+export const color = {
   dim: wrap(2, 22),
   bold: wrap(1, 22),
   red: wrap(31),
@@ -19,7 +19,6 @@ export const line = (s = "") => {
   atLineStart = true;
   return process.stdout.write(s + "\n");
 };
-/** Start a new line if the cursor isn't already at the start of one. */
 export const ensureNewline = () => {
   if (!atLineStart) line();
 };

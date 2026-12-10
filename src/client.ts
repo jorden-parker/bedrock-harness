@@ -14,16 +14,14 @@ export function getToken(): string {
   return token;
 }
 
-export function makeClient(cfg: Config, region = cfg.region): AnthropicBedrockMantle {
-  installNetGuard(allowedBedrockHosts(region, cfg.baseURL));
+export function makeClient(config: Config, region = config.region): AnthropicBedrockMantle {
+  installNetGuard(allowedBedrockHosts(region, config.baseURL));
   return new AnthropicBedrockMantle({
     awsRegion: region,
-    ...(cfg.baseURL ? { baseURL: cfg.baseURL } : {}),
-    // Pass the key explicitly so the SDK never falls back to the AWS
-    // credential chain (which can make other network calls).
+    ...(config.baseURL ? { baseURL: config.baseURL } : {}),
     apiKey: getToken(),
     maxRetries: 3,
-    middleware: [betaRefusalFallbackMiddleware([{ model: cfg.fallbackModel }])],
+    middleware: [betaRefusalFallbackMiddleware([{ model: config.fallbackModel }])],
   });
 }
 
@@ -35,11 +33,7 @@ export interface RegionResult {
   detail: string;
 }
 
-/**
- * Send a tiny request (about 10 tokens) to each region and report which ones
- * accept the key. Only Bedrock endpoints are contacted.
- */
-export async function checkRegions(cfg: Config, regions: string[]): Promise<RegionResult[]> {
+export async function checkRegions(config: Config, regions: string[]): Promise<RegionResult[]> {
   const hosts = regions.flatMap((r) => allowedBedrockHosts(r));
   installNetGuard(hosts);
   const token = getToken();
@@ -48,7 +42,7 @@ export async function checkRegions(cfg: Config, regions: string[]): Promise<Regi
     const client = new AnthropicBedrockMantle({ awsRegion: region, apiKey: token, maxRetries: 0, timeout: 20_000 });
     try {
       await client.messages.create({
-        model: cfg.model,
+        model: config.model,
         max_tokens: 16,
         output_config: { effort: "low" },
         messages: [{ role: "user", content: "Reply with OK." }],

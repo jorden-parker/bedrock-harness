@@ -41,11 +41,6 @@ export function loadProjectInstructions(root: string): { file: string; text: str
   return null;
 }
 
-/**
- * The system prompt is built once per session and never edited afterwards,
- * so it stays in the prompt cache. Anything that changes mid-session goes in
- * user messages instead.
- */
 export function buildSystemPrompt(root: string): string {
   const instructions = loadProjectInstructions(root);
   return `You are a senior web developer working as a coding agent in the user's terminal. You help with a React and TypeScript-focused web codebase: implementing features, fixing bugs, planning work, and building pages, layouts, components and mockups.

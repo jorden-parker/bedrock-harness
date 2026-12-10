@@ -6,8 +6,8 @@ import { HOME_DIR, type Config, type ModelPrice } from "./config.js";
 const LEDGER = path.join(HOME_DIR, "usage.jsonl");
 
 export interface UsageRecord {
-  ts: string; // ISO timestamp
-  day: string; // local YYYY-MM-DD
+  ts: string;
+  day: string;
   model: string;
   input: number;
   output: number;
@@ -24,22 +24,18 @@ export function localDay(d = new Date()): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-function priceFor(cfg: Config, model: string): ModelPrice | undefined {
-  return cfg.prices[model] ?? cfg.prices[model.replace(/^(global|us|eu)\./, "")];
+function priceFor(config: Config, model: string): ModelPrice | undefined {
+  return config.prices[model] ?? config.prices[model.replace(/^(global|us|eu)\./, "")];
 }
 
-export function costOf(cfg: Config, model: string, t: { input: number; output: number; cacheWrite: number; cacheRead: number }) {
-  const p = priceFor(cfg, model);
+export function costOf(config: Config, model: string, t: { input: number; output: number; cacheWrite: number; cacheRead: number }) {
+  const p = priceFor(config, model);
   if (!p) return 0;
   const usd = (t.input * p.input + t.output * p.output + t.cacheWrite * p.cacheWrite + t.cacheRead * p.cacheRead) / 1e6;
-  return usd * cfg.priceMultiplier;
+  return usd * config.priceMultiplier;
 }
 
-/**
- * Record a response's usage. When the response has per-attempt `iterations`
- * (compaction or a refusal fallback), each attempt is billed separately.
- */
-export function recordUsage(cfg: Config, model: string, usage: Usage, project: string): number {
+export function recordUsage(config: Config, model: string, usage: Usage, project: string): number {
   const iterations = (usage as Anthropic.Beta.BetaUsage).iterations;
   const parts: { model: string; input: number; output: number; cacheWrite: number; cacheRead: number }[] = [];
   if (iterations && iterations.length > 0) {
@@ -65,7 +61,7 @@ export function recordUsage(cfg: Config, model: string, usage: Usage, project: s
   let total = 0;
   const now = new Date();
   for (const p of parts) {
-    const usd = costOf(cfg, p.model, p);
+    const usd = costOf(config, p.model, p);
     total += usd;
     const rec: UsageRecord = { ts: now.toISOString(), day: localDay(now), project, usd, ...p };
     fs.appendFileSync(LEDGER, JSON.stringify(rec) + "\n");

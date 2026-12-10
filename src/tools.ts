@@ -6,15 +6,11 @@ import type Anthropic from "@anthropic-ai/sdk";
 
 type Tool = Anthropic.Beta.BetaTool;
 
-const MAX_OUTPUT = 30_000; // characters returned to the model per tool call
+const MAX_TOOL_OUTPUT_CHARACTERS = 30_000;
 const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", ".turbo", "coverage", ".cache", ".vercel"]);
 
 export const READ_ONLY_TOOLS = new Set(["read_file", "list_files", "search", "explore"]);
 
-/**
- * Tool definitions. The list is fixed for the whole session (and sorted
- * deterministically) so the prompt cache prefix never changes.
- */
 export const TOOL_DEFS: Tool[] = [
   {
     name: "read_file",
@@ -131,7 +127,6 @@ export const SCHEMAS: Record<string, z.ZodTypeAny> = {
 
 export class ToolError extends Error {}
 
-/** Resolve a model-supplied path and refuse anything outside the project root. */
 export function confine(root: string, p: string | undefined): string {
   const target = path.resolve(root, p ?? ".");
   const rel = path.relative(root, target);
@@ -148,26 +143,25 @@ export function confine(root: string, p: string | undefined): string {
 }
 
 function truncate(s: string): string {
-  if (s.length <= MAX_OUTPUT) return s;
-  const half = MAX_OUTPUT / 2;
-  return `${s.slice(0, half)}\n\n... [${s.length - MAX_OUTPUT} characters omitted] ...\n\n${s.slice(-half)}`;
+  if (s.length <= MAX_TOOL_OUTPUT_CHARACTERS) return s;
+  const half = MAX_TOOL_OUTPUT_CHARACTERS / 2;
+  return `${s.slice(0, half)}\n\n... [${s.length - MAX_TOOL_OUTPUT_CHARACTERS} characters omitted] ...\n\n${s.slice(-half)}`;
 }
 
 function globToRegex(glob: string): RegExp {
   let re = "";
   for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === "*") {
+    const character = glob[i];
+    if (character === "*") {
       if (glob[i + 1] === "*") {
         re += ".*";
         i++;
         if (glob[i + 1] === "/") i++;
       } else re += "[^/]*";
-    } else if (c === "?") re += "[^/]";
-    else if ("\\^$.|+()[]{}".includes(c)) re += "\\" + c;
-    else re += c;
+    } else if (character === "?") re += "[^/]";
+    else if ("\\^$.|+()[]{}".includes(character)) re += "\\" + character;
+    else re += character;
   }
-  // A pattern without a slash matches the file name anywhere.
   return glob.includes("/") ? new RegExp(`^${re}$`) : new RegExp(`(^|/)${re}$`);
 }
 
@@ -266,7 +260,6 @@ export function editFile(root: string, p: string, oldStr: string, newStr: string
   return `Edited ${p} (${replaceAll ? count : 1} replacement${count > 1 && replaceAll ? "s" : ""}).`;
 }
 
-/** Preview of an edit for the approval prompt. */
 export function editPreview(oldStr: string, newStr: string): string {
   const cap = (s: string) => (s.length > 1500 ? s.slice(0, 1500) + "\n..." : s);
   const minus = cap(oldStr).split("\n").map((l) => `- ${l}`).join("\n");
@@ -286,7 +279,7 @@ export function runCommand(root: string, command: string, timeoutSeconds = 120, 
     let out = "";
     const add = (d: Buffer) => {
       out += d.toString();
-      if (out.length > MAX_OUTPUT * 4) out = out.slice(-MAX_OUTPUT * 2);
+      if (out.length > MAX_TOOL_OUTPUT_CHARACTERS * 4) out = out.slice(-MAX_TOOL_OUTPUT_CHARACTERS * 2);
     };
     child.stdout.on("data", add);
     child.stderr.on("data", add);

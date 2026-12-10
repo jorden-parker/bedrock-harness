@@ -18,7 +18,7 @@ import {
   search,
   writeFile,
 } from "./tools.js";
-import { c, ensureNewline, line, out } from "./ui.js";
+import { color, ensureNewline, line, out } from "./ui.js";
 import path from "node:path";
 
 type MessageParam = Anthropic.Beta.BetaMessageParam;
@@ -42,7 +42,7 @@ export class Agent {
 
   constructor(
     private client: AnthropicBedrockMantle,
-    public cfg: Config,
+    public config: Config,
     private system: string,
     public root: string,
     private ask: Ask,
@@ -58,7 +58,6 @@ export class Agent {
     this.lastInputTokens = 0;
   }
 
-  /** Cancel the request or command in flight (Ctrl+C). */
   interrupt() {
     this.abort?.abort();
   }
@@ -68,20 +67,19 @@ export class Agent {
   }
 
   private checkBudget() {
-    const cap = this.cfg.dailyBudgetUsd;
+    const cap = this.config.dailyBudgetUsd;
     if (cap == null) return;
     const spent = spentToday();
     if (spent >= cap) {
-      if (this.cfg.budgetMode === "stop") {
+      if (this.config.budgetMode === "stop") {
         throw new BudgetExceededError(
           `Daily budget of ${fmtUsd(cap)} reached (spent ${fmtUsd(spent)} today). Raise it with /budget <amount> or /budget off.`,
         );
       }
-      line(c.yellow(`⚠ Daily budget of ${fmtUsd(cap)} reached (spent ${fmtUsd(spent)} today).`));
+      line(color.yellow(`⚠ Daily budget of ${fmtUsd(cap)} reached (spent ${fmtUsd(spent)} today).`));
     }
   }
 
-  /** Run one user turn: call the model, run tools, repeat until it's done. */
   async run(userText: string): Promise<void> {
     const text = this.planMode ? `${PLAN_MODE_NOTE}\n\n${userText}` : userText;
     this.messages.push({ role: "user", content: [{ type: "text", text }] });
@@ -90,22 +88,21 @@ export class Agent {
       for (let step = 0; step < MAX_TURN_STEPS; step++) {
         this.checkBudget();
         const message = await this.request();
-        if (!message) return; // interrupted
+        if (!message) return;
         this.messages.push({ role: "assistant", content: message.content as Anthropic.Beta.BetaContentBlockParam[] });
 
         if (message.stop_reason === "refusal") {
-          line(c.red("\nThe model declined this request."));
+          line(color.red("\nThe model declined this request."));
           return;
         }
         if (message.stop_reason === "pause_turn" || message.stop_reason === "compaction") continue;
 
         const toolUses = message.content.filter((b): b is ToolUse => b.type === "tool_use");
         if (toolUses.length === 0) {
-          if (message.stop_reason === "max_tokens") line(c.yellow("\n[Reply hit the max_tokens limit.]"));
+          if (message.stop_reason === "max_tokens") line(color.yellow("\n[Reply hit the max_tokens limit.]"));
           return;
         }
         if (message.stop_reason === "max_tokens") {
-          // A tool input cut off at max_tokens can parse as a valid but truncated object.
           this.messages.push({
             role: "user",
             content: toolUses.map((t) => ({
@@ -121,7 +118,7 @@ export class Agent {
         this.messages.push({ role: "user", content: results });
         if (this.abort.signal.aborted) return;
       }
-      line(c.yellow(`\n[Stopped after ${MAX_TURN_STEPS} steps. Say "continue" to keep going.]`));
+      line(color.yellow(`\n[Stopped after ${MAX_TURN_STEPS} steps. Say "continue" to keep going.]`));
     } finally {
       this.abort = null;
     }
@@ -133,13 +130,13 @@ export class Agent {
     for (;;) {
       const stream = this.client.beta.messages.stream(
         {
-          model: this.cfg.model,
-          max_tokens: this.cfg.maxTokens,
+          model: this.config.model,
+          max_tokens: this.config.maxTokens,
           system: [{ type: "text", text: this.system }],
           tools: TOOL_DEFS,
           messages: this.messages,
           thinking: { type: "adaptive", display: "summarized" },
-          output_config: { effort: this.cfg.effort },
+          output_config: { effort: this.config.effort },
           cache_control: { type: "ephemeral" },
           betas: BETAS,
           context_management: { edits: [{ type: "compact_20260112" }] },
@@ -154,19 +151,19 @@ export class Agent {
           const b = ev.content_block;
           if (b.type === "thinking") {
             inThinking = true;
-            out(c.dim("\n✻ "));
+            out(color.dim("\n✻ "));
           } else if (b.type === "text") {
             if (inThinking || printedText) out("\n");
             inThinking = false;
           } else if (b.type === "tool_use") {
             inThinking = false;
           } else if (b.type === "compaction") {
-            line(c.dim("\n[Compacting earlier conversation to save tokens...]"));
+            line(color.dim("\n[Compacting earlier conversation to save tokens...]"));
           } else if (b.type === "fallback") {
-            line(c.yellow(`\n[Main model declined; continuing on ${b.to.model}]`));
+            line(color.yellow(`\n[Main model declined; continuing on ${b.to.model}]`));
           }
         } else if (ev.type === "content_block_delta") {
-          if (ev.delta.type === "thinking_delta") out(c.dim(ev.delta.thinking));
+          if (ev.delta.type === "thinking_delta") out(color.dim(ev.delta.thinking));
           else if (ev.delta.type === "text_delta") {
             printedText = true;
             out(ev.delta.text);
@@ -180,17 +177,16 @@ export class Agent {
         jsonRetries = 0;
       } catch (err) {
         if (signal.aborted) {
-          line(c.yellow("\n[Interrupted]"));
-          // Drop the trailing user message only if nothing was answered yet.
+          line(color.yellow("\n[Interrupted]"));
           return null;
         }
         if (err instanceof APIError || jsonRetries++ >= 2) throw err;
-        line(c.dim("\n[Tool input could not be parsed or the connection dropped; retrying]"));
+        line(color.dim("\n[Tool input could not be parsed or the connection dropped; retrying]"));
         continue;
       }
       ensureNewline();
 
-      const usd = recordUsage(this.cfg, this.cfg.model, message.usage, this.project);
+      const usd = recordUsage(this.config, this.config.model, message.usage, this.project);
       this.sessionUsd += usd;
       const u = message.usage;
       this.lastInputTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
@@ -199,12 +195,12 @@ export class Agent {
   }
 
   private async approve(prompt: string, kind: "edit" | "command"): Promise<boolean> {
-    if (kind === "edit" && this.cfg.autoApproveEdits) return true;
-    if (kind === "command" && this.cfg.autoApproveCommands) return true;
-    const ans = (await this.ask(`${prompt}\n${c.bold("Allow?")} [y]es / [n]o / [a]lways this session: `)).trim().toLowerCase();
+    if (kind === "edit" && this.config.autoApproveEdits) return true;
+    if (kind === "command" && this.config.autoApproveCommands) return true;
+    const ans = (await this.ask(`${prompt}\n${color.bold("Allow?")} [y]es / [n]o / [a]lways this session: `)).trim().toLowerCase();
     if (ans === "a" || ans === "always") {
-      if (kind === "edit") this.cfg.autoApproveEdits = true;
-      else this.cfg.autoApproveCommands = true;
+      if (kind === "edit") this.config.autoApproveEdits = true;
+      else this.config.autoApproveCommands = true;
       return true;
     }
     return ans === "y" || ans === "yes";
@@ -222,7 +218,7 @@ export class Agent {
         results.push({ type: "tool_result", tool_use_id: use.id, content });
       } catch (e) {
         const msg = e instanceof ToolError ? e.message : `Tool failed: ${(e as Error).message}`;
-        line(c.red(`  ✗ ${msg}`));
+        line(color.red(`  ✗ ${msg}`));
         results.push({ type: "tool_result", tool_use_id: use.id, is_error: true, content: msg });
       }
     }
@@ -236,7 +232,6 @@ export class Agent {
     if (!parsed.success) {
       throw new ToolError(`Invalid input for ${use.name}: ${parsed.error.message}. Raw: ${JSON.stringify(use.input).slice(0, 500)}`);
     }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const a = parsed.data as any;
     const root = this.root;
 
@@ -249,50 +244,49 @@ export class Agent {
 
     switch (use.name) {
       case "read_file":
-        line(c.dim(`  → read ${a.path}${a.offset ? `:${a.offset}` : ""}`));
+        line(color.dim(`  → read ${a.path}${a.offset ? `:${a.offset}` : ""}`));
         return readFile(root, a.path, a.offset, a.limit);
       case "list_files": {
-        line(c.dim(`  → list ${a.path ?? "."}${a.pattern ? ` (${a.pattern})` : ""}`));
+        line(color.dim(`  → list ${a.path ?? "."}${a.pattern ? ` (${a.pattern})` : ""}`));
         const files = listFiles(root, a.path, a.pattern);
         return files.length ? files.slice(0, 1000).join("\n") + (files.length > 1000 ? `\n[${files.length - 1000} more]` : "") : "No files.";
       }
       case "search":
-        line(c.dim(`  → search /${a.pattern}/${a.file_pattern ? ` in ${a.file_pattern}` : ""}`));
+        line(color.dim(`  → search /${a.pattern}/${a.file_pattern ? ` in ${a.file_pattern}` : ""}`));
         return search(root, a.pattern, a.path, a.file_pattern);
       case "write_file": {
         confine(root, a.path);
         const preview = a.content.split("\n").slice(0, 30).join("\n");
-        const more = a.content.split("\n").length > 30 ? c.dim(`\n  ... (${a.content.split("\n").length} lines total)`) : "";
-        const ok = await this.approve(`\n${c.cyan(`✎ Write ${a.path}`)}\n${c.dim(preview)}${more}`, "edit");
+        const more = a.content.split("\n").length > 30 ? color.dim(`\n  ... (${a.content.split("\n").length} lines total)`) : "";
+        const ok = await this.approve(`\n${color.cyan(`✎ Write ${a.path}`)}\n${color.dim(preview)}${more}`, "edit");
         if (!ok) return "The user declined this write.";
         const r = writeFile(root, a.path, a.content);
-        line(c.green(`  ✓ ${r}`));
+        line(color.green(`  ✓ ${r}`));
         return r;
       }
       case "edit_file": {
         confine(root, a.path);
-        const ok = await this.approve(`\n${c.cyan(`✎ Edit ${a.path}`)}\n${colorDiff(editPreview(a.old_string, a.new_string))}`, "edit");
+        const ok = await this.approve(`\n${color.cyan(`✎ Edit ${a.path}`)}\n${colorDiff(editPreview(a.old_string, a.new_string))}`, "edit");
         if (!ok) return "The user declined this edit.";
         const r = editFile(root, a.path, a.old_string, a.new_string, a.replace_all);
-        line(c.green(`  ✓ ${r}`));
+        line(color.green(`  ✓ ${r}`));
         return r;
       }
       case "run_command": {
-        const ok = await this.approve(`\n${c.cyan("$ " + a.command)}`, "command");
+        const ok = await this.approve(`\n${color.cyan("$ " + a.command)}`, "command");
         if (!ok) return "The user declined to run this command.";
         const r = await runCommand(root, a.command, a.timeout_seconds, this.abort?.signal);
         const tail = r.split("\n").slice(-8).join("\n");
-        line(c.dim(tail.replace(/^/gm, "  ")));
+        line(color.dim(tail.replace(/^/gm, "  ")));
         return r;
       }
       case "explore":
-        line(c.dim(`  → explore (${this.cfg.exploreModel.replace("anthropic.", "")}): ${a.question}`));
+        line(color.dim(`  → explore (${this.config.exploreModel.replace("anthropic.", "")}): ${a.question}`));
         return this.explore(a.question);
     }
     throw new ToolError(`Unknown tool ${use.name}`);
   }
 
-  /** Read-only sub-agent on the cheaper explore model. */
   private async explore(question: string): Promise<string> {
     const tools = TOOL_DEFS.filter((t) => ["read_file", "list_files", "search"].includes(t.name)).map((t) => {
       const { eager_input_streaming: _e, ...rest } = t;
@@ -305,7 +299,7 @@ export class Agent {
       const msg = await this.client.beta.messages
         .stream(
           {
-            model: this.cfg.exploreModel,
+            model: this.config.exploreModel,
             max_tokens: 16000,
             system: EXPLORE_SYSTEM,
             tools,
@@ -316,7 +310,7 @@ export class Agent {
           { signal: this.abort?.signal },
         )
         .finalMessage();
-      const usd = recordUsage(this.cfg, this.cfg.exploreModel, msg.usage, this.project);
+      const usd = recordUsage(this.config, this.config.exploreModel, msg.usage, this.project);
       spent += usd;
       this.sessionUsd += usd;
       messages.push({ role: "assistant", content: msg.content as Anthropic.Beta.BetaContentBlockParam[] });
@@ -326,7 +320,7 @@ export class Agent {
           .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")
           .map((b) => b.text)
           .join("\n");
-        line(c.dim(`  ✓ explore done (${fmtUsd(spent)})`));
+        line(color.dim(`  ✓ explore done (${fmtUsd(spent)})`));
         return text || "(The explorer returned no answer.)";
       }
       const results: ToolResult[] = [];
@@ -351,6 +345,6 @@ export class Agent {
 function colorDiff(s: string): string {
   return s
     .split("\n")
-    .map((l) => (l.startsWith("- ") ? c.red(l) : l.startsWith("+ ") ? c.green(l) : l))
+    .map((l) => (l.startsWith("- ") ? color.red(l) : l.startsWith("+ ") ? color.green(l) : l))
     .join("\n");
 }

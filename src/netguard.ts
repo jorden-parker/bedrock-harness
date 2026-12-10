@@ -1,13 +1,3 @@
-/**
- * Network guard: the harness process may only open connections to the
- * Bedrock endpoints for the configured region. Every outbound TCP/TLS
- * connection made from this Node process goes through net.Socket.connect,
- * so we patch that one choke point (plus fetch, for a clear error message).
- *
- * This guards the harness itself. Commands you approve with run_command
- * run in a separate shell process and are not covered; that is what the
- * approval prompt is for.
- */
 import net from "node:net";
 
 let allowedHosts = new Set<string>();
@@ -36,11 +26,11 @@ function hostFromConnectArgs(args: unknown[]): string | undefined {
   if (Array.isArray(first)) return hostFromConnectArgs(first);
   if (first && typeof first === "object") {
     const o = first as { host?: string; servername?: string; path?: string };
-    if (o.path && !o.host) return undefined; // Unix socket / IPC, local only
+    if (o.path && !o.host) return undefined;
     return o.servername || o.host || "localhost";
   }
   if (typeof first === "number") return typeof args[1] === "string" ? args[1] : "localhost";
-  if (typeof first === "string") return undefined; // IPC path
+  if (typeof first === "string") return undefined;
   return undefined;
 }
 
@@ -58,7 +48,6 @@ export function installNetGuard(hosts: string[]) {
   const origConnect = net.Socket.prototype.connect;
   net.Socket.prototype.connect = function (this: net.Socket, ...args: unknown[]) {
     check(hostFromConnectArgs(args));
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return (origConnect as any).apply(this, args);
   } as typeof origConnect;
 

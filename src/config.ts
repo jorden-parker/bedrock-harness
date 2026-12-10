@@ -4,28 +4,25 @@ import path from "node:path";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
-/** Price per million tokens, in USD. */
 export interface ModelPrice {
   input: number;
   output: number;
-  cacheWrite: number; // 5-minute cache write
+  cacheWrite: number;
   cacheRead: number;
 }
 
 export interface Config {
   region: string;
-  /** Optional custom endpoint, e.g. a VPC interface endpoint for bedrock-mantle. */
   baseURL?: string;
-  model: string; // Bedrock model id, e.g. anthropic.claude-opus-5-5
-  exploreModel: string; // cheaper model used by the explore sub-agent
-  fallbackModel: string; // used only if the main model declines a request
+  model: string;
+  exploreModel: string;
+  fallbackModel: string;
   effort: Effort;
   maxTokens: number;
-  dailyBudgetUsd: number | null; // null = no cap
+  dailyBudgetUsd: number | null;
   budgetMode: "warn" | "stop";
   autoApproveEdits: boolean;
   autoApproveCommands: boolean;
-  /** Multiplier applied to list prices (e.g. 1.1 for a regional-endpoint premium). */
   priceMultiplier: number;
   prices: Record<string, ModelPrice>;
 }
@@ -33,11 +30,6 @@ export interface Config {
 export const HOME_DIR = path.join(os.homedir(), ".bedrock-harness");
 export const CONFIG_PATH = path.join(HOME_DIR, "config.json");
 
-/**
- * Default prices are Anthropic's published list prices per million tokens.
- * Amazon Bedrock sets its own prices, so check https://aws.amazon.com/bedrock/pricing/
- * and override these in ~/.bedrock-harness/config.json if they differ.
- */
 export const DEFAULT_PRICES: Record<string, ModelPrice> = {
   "anthropic.claude-opus-5-5": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
   "anthropic.claude-sonnet-5-5": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
@@ -80,19 +72,18 @@ export function loadConfig(): Config {
       throw new Error(`Could not parse ${CONFIG_PATH}: ${(e as Error).message}`);
     }
   }
-  const cfg: Config = {
+  const config: Config = {
     ...DEFAULTS,
     ...file,
     prices: { ...DEFAULT_PRICES, ...(file.prices ?? {}) },
   };
-  // Environment overrides
   const env = process.env;
-  if (env.HARNESS_REGION) cfg.region = env.HARNESS_REGION;
-  else if (!file.region && env.AWS_REGION) cfg.region = env.AWS_REGION;
-  if (env.HARNESS_BASE_URL) cfg.baseURL = env.HARNESS_BASE_URL;
-  if (env.HARNESS_MODEL) cfg.model = resolveModel(env.HARNESS_MODEL);
-  if (env.HARNESS_DAILY_BUDGET) cfg.dailyBudgetUsd = Number(env.HARNESS_DAILY_BUDGET);
-  return cfg;
+  if (env.HARNESS_REGION) config.region = env.HARNESS_REGION;
+  else if (!file.region && env.AWS_REGION) config.region = env.AWS_REGION;
+  if (env.HARNESS_BASE_URL) config.baseURL = env.HARNESS_BASE_URL;
+  if (env.HARNESS_MODEL) config.model = resolveModel(env.HARNESS_MODEL);
+  if (env.HARNESS_DAILY_BUDGET) config.dailyBudgetUsd = Number(env.HARNESS_DAILY_BUDGET);
+  return config;
 }
 
 export function saveConfig(patch: Partial<Config>) {

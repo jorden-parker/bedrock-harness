@@ -42,8 +42,8 @@ test("list_files skips node_modules and filters by pattern", () => {
 });
 
 test("cost uses per-model prices and the multiplier", () => {
-  const cfg = { prices: DEFAULT_PRICES_FOR_TEST, priceMultiplier: 1 };
-  const usd = costOf(cfg, "anthropic.claude-opus-5-5", { input: 1_000_000, output: 0, cacheWrite: 0, cacheRead: 0 });
+  const config = { prices: DEFAULT_PRICES_FOR_TEST, priceMultiplier: 1 };
+  const usd = costOf(config, "anthropic.claude-opus-5-5", { input: 1_000_000, output: 0, cacheWrite: 0, cacheRead: 0 });
   assert.equal(usd, 4);
-  assert.equal(Math.abs(costOf({ ...cfg, priceMultiplier: 1.1 }, "anthropic.claude-opus-5-5", { input: 0, output: 1_000_000, cacheWrite: 0, cacheRead: 0 }) - 22) < 1e-9, true);
+  assert.equal(Math.abs(costOf({ ...config, priceMultiplier: 1.1 }, "anthropic.claude-opus-5-5", { input: 0, output: 1_000_000, cacheWrite: 0, cacheRead: 0 }) - 22) < 1e-9, true);
 });
