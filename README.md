@@ -13,17 +13,30 @@ A lightweight coding agent for your terminal, built for web development, that ta
 ```bash
 git clone https://github.com/jorden-parker/bedrock-harness.git
 cd bedrock-harness
-pnpm install         # also builds dist/
-pnpm link --global   # puts `harness` on your PATH (optional; run `pnpm setup` once first if pnpm asks)
+pnpm install                 # also builds dist/
+node dist/index.js install   # puts `harness` in ~/.local/bin and adds shell completions (optional)
 
 export AWS_BEARER_TOKEN_BEDROCK=<your Bedrock API key>
 harness --check-regions   # find out which region your key works in
 cd ~/code/my-react-app && harness
 ```
 
-Without linking, run `node /path/to/bedrock-harness/dist/index.js` instead, or use `pnpm dev -C ~/code/my-react-app` while hacking on the harness.
+Without installing, run `node /path/to/bedrock-harness/dist/index.js` instead, or use `pnpm dev -C ~/code/my-react-app` while hacking on the harness.
 
 You'll need Node.js 20 or newer, [pnpm](https://pnpm.io) (`corepack enable pnpm` sets it up), and a Bedrock API key with access to the Claude models you want to use.
+
+## Install, update, uninstall
+
+| Command | What it does |
+| --- | --- |
+| `harness install` | Writes a launcher to `~/.local/bin/harness` and completions for bash, zsh and fish. |
+| `harness update` | Runs `git pull --ff-only` and `pnpm install --frozen-lockfile` in the checkout, then installs again. |
+| `harness uninstall` | Removes the launcher and the completions. Your config, usage log and the checkout stay. |
+| `harness completions <bash\|zsh\|fish>` | Prints the completion script, if you want to load it yourself. |
+
+`~/.local/bin` must be on your `PATH`. Fish loads its completions on its own. Bash needs the `bash-completion` package. Zsh needs `fpath=(~/.local/share/zsh/site-functions $fpath)` before `compinit` in `~/.zshrc`. Files named `harness` that another tool put in those places are never overwritten or removed.
+
+A lone `install`, `update` or `uninstall` is a command. Anything longer, such as `harness update the header`, is a prompt.
 
 ## Using it
 

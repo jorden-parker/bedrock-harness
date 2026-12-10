@@ -1,7 +1,12 @@
 import path from "node:path";
 import { CONFIG_PATH } from "./config.js";
 
-export interface CommandLineOptions {
+export const subcommands = ["install", "update", "uninstall", "completions"] as const;
+export type Subcommand = (typeof subcommands)[number];
+
+interface CommandLineOptions {
+  subcommand?: Subcommand;
+  completionShell?: string;
   prompt: string;
   projectRoot: string;
   checkRegions: boolean;
@@ -31,8 +36,18 @@ const switchFlags = new Map<string, SwitchFlag>([
   ["-h", showHelp],
 ]);
 
+export const commandLineFlags = [...flagsWithValue.keys(), ...switchFlags.keys()];
+
+function subcommandIn(commandLineArguments: string[]): Subcommand | undefined {
+  const subcommand = subcommands.find((name) => name === commandLineArguments[0]);
+  const longestForm = subcommand === "completions" ? 2 : 1;
+  return commandLineArguments.length <= longestForm ? subcommand : undefined;
+}
+
 export function parseCommandLine(commandLineArguments: string[]): CommandLineOptions {
   const options: CommandLineOptions = { prompt: "", projectRoot: process.cwd(), checkRegions: false, showHelp: false };
+  options.subcommand = subcommandIn(commandLineArguments);
+  if (options.subcommand) return { ...options, completionShell: commandLineArguments[1] };
   const promptWords: string[] = [];
   for (let index = 0; index < commandLineArguments.length; index++) {
     const argument = commandLineArguments[index];
@@ -47,6 +62,13 @@ export function parseCommandLine(commandLineArguments: string[]): CommandLineOpt
 }
 
 export const commandLineUsage = `Usage: harness [options] [prompt]
+       harness install | update | uninstall | completions <bash|zsh|fish>
+
+Commands
+  install               Put harness on your PATH (~/.local/bin) and add shell completions
+  update                Pull the latest version, rebuild and reinstall
+  uninstall             Remove the launcher and shell completions
+  completions <shell>   Print the completion script for bash, zsh or fish
 
 Options
   -m, --model <name>    opus | sonnet | haiku | a Bedrock model id
