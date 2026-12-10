@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -30,6 +31,8 @@ export interface Config {
 
 export const HOME_DIR = path.join(os.homedir(), ".bedrock-harness");
 export const CONFIG_PATH = path.join(HOME_DIR, "config.json");
+export const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+export const ENV_FILE_NAMES = [".env.local", ".env"];
 
 export const DEFAULT_PRICES: Record<string, ModelPrice> = {
   "claude-opus-5-5": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
@@ -59,6 +62,13 @@ const DEFAULTS: Config = {
   priceMultiplier: 1,
   prices: DEFAULT_PRICES,
 };
+
+export function loadEnvFiles(directory = PACKAGE_ROOT) {
+  for (const name of ENV_FILE_NAMES) {
+    const file = path.join(directory, name);
+    if (fs.existsSync(file)) process.loadEnvFile(file);
+  }
+}
 
 export function loadConfig(): Config {
   let file: Partial<Config> = {};

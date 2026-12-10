@@ -2,16 +2,14 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { commandLineFlags, subcommands, type Subcommand } from "./cli.js";
-import { HOME_DIR, MODEL_ALIASES } from "./config.js";
+import { HOME_DIR, MODEL_ALIASES, PACKAGE_ROOT as packageRoot } from "./config.js";
 import { color, printLine } from "./ui.js";
 
 export const completionShells = ["bash", "zsh", "fish"] as const;
 type CompletionShell = (typeof completionShells)[number];
 
 const OWNERSHIP_MARKER = "bedrock-harness";
-const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const builtEntryPoint = path.join(packageRoot, "dist", "index.js");
 const singleQuoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 

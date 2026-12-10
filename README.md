@@ -6,7 +6,7 @@ A lightweight coding agent for your terminal, built for web development, that ta
 
 - **Your data stays on your endpoint.** The harness process can only open connections to the host in `HARNESS_BASE_URL`. Every other outbound connection from the process is blocked, and there's no telemetry, no analytics, and no web search or fetch tools.
 - **Cheap to run.** It uses prompt caching, server-side context compaction, a cheaper model for read-heavy research, and a daily cost tracker with an optional budget cap.
-- **Small enough to read.** About 1,500 lines of TypeScript in `src/`.
+- **Small enough to read.** About 1,650 lines of TypeScript in `src/`.
 
 ## Quick start
 
@@ -15,16 +15,29 @@ git clone https://github.com/jorden-parker/bedrock-harness.git
 cd bedrock-harness
 pnpm install                 # also builds dist/
 node dist/index.js install   # puts `harness` in ~/.local/bin and adds shell completions (optional)
+```
 
-export HARNESS_BASE_URL=https://<your proxy>
-export HARNESS_API_KEY_COMMAND="jq -r '<field>' ~/<token file>"   # or: export ANTHROPIC_API_KEY=<key>
+Copy the example settings and fill them in:
+
+```bash
+cp .env.example .env.local
+```
+
+```bash
+HARNESS_BASE_URL=https://<your proxy>
+HARNESS_API_KEY_COMMAND="jq -r '<field>' ~/<token file>"
+```
+
+Then:
+
+```bash
 harness --models   # the model ids your endpoint accepts
 cd ~/code/my-react-app && harness
 ```
 
 Without installing, run `node /path/to/bedrock-harness/dist/index.js` instead, or use `pnpm dev -C ~/code/my-react-app` while hacking on the harness.
 
-You'll need Node.js 20 or newer, [pnpm](https://pnpm.io) (`corepack enable pnpm` sets it up), and an endpoint that speaks the Anthropic Messages API, with a key for it. To use Anthropic directly, set `HARNESS_BASE_URL=https://api.anthropic.com`.
+You'll need Node.js 20.12 or newer, [pnpm](https://pnpm.io) (`corepack enable pnpm` sets it up), and an endpoint that speaks the Anthropic Messages API, with a key for it. To use Anthropic directly, set `HARNESS_BASE_URL=https://api.anthropic.com`.
 
 ## Install, update, uninstall
 
@@ -69,7 +82,26 @@ Put a `HARNESS.md` (or `CLAUDE.md` / `AGENTS.md`) in your project root to tell t
 
 ## Configuration
 
-Settings live in `~/.bedrock-harness/config.json`. Everything is optional except `baseURL`, which can come from `HARNESS_BASE_URL` instead:
+### Environment variables and `.env` files
+
+| Variable | What it does |
+| --- | --- |
+| `HARNESS_BASE_URL` | Required. The Anthropic-compatible endpoint to talk to, such as your proxy. |
+| `HARNESS_API_KEY_COMMAND` | A shell command that prints the API key. It runs before every request. |
+| `ANTHROPIC_API_KEY` | The API key, when there is no key command. |
+| `HARNESS_TOKEN_REFRESH_COMMAND` | A shell command that renews an expired key. It runs when the endpoint answers 401. |
+| `HARNESS_MODEL` | `opus`, `sonnet`, `haiku`, or a model id your endpoint accepts. |
+| `HARNESS_DAILY_BUDGET` | Daily budget in USD. |
+
+Export them in your shell, or write them to `.env.local` or `.env` in the `bedrock-harness` folder, one `NAME=value` per line. [`.env.example`](.env.example) lists them all.
+
+- An exported variable wins, then `.env.local`, then `.env`, then `config.json`.
+- Both files are ignored by git, and they are read wherever you run `harness` from.
+- A `.env` in the project you are working on is never read, because it could point the harness at another endpoint or make it run a command.
+
+### `config.json`
+
+Other settings live in `~/.bedrock-harness/config.json`. Everything in it is optional:
 
 ```json
 {
@@ -88,8 +120,6 @@ Settings live in `~/.bedrock-harness/config.json`. Everything is optional except
   }
 }
 ```
-
-Environment variables: `HARNESS_BASE_URL` (required, here or as `baseURL`), `HARNESS_API_KEY_COMMAND`, `ANTHROPIC_API_KEY`, `HARNESS_TOKEN_REFRESH_COMMAND`, `HARNESS_MODEL` and `HARNESS_DAILY_BUDGET`.
 
 ### The key and token expiry
 
@@ -114,7 +144,7 @@ Costs are estimates: token counts from each response, times the price of the mod
 ## Data boundary details
 
 - The harness only connects to the host in `HARNESS_BASE_URL`, over HTTPS (plain HTTP is allowed for localhost only). This is enforced in-process by `src/netguard.ts`. Your key command and token refresh command are separate processes, so the guard doesn't apply to them.
-- Your key is passed straight to the Anthropic client. It's never written to disk or logged.
+- Your key is passed straight to the Anthropic client. The harness never writes it to disk or logs it.
 - The model can't reach the internet itself, because there are no web tools. Commands it runs through `run_command` execute in your shell (for example `pnpm test`) and need your approval, so read each one before saying yes, and keep `/auto commands` off if that matters to you.
 - Mockups are told to use no external resources, so opening one in a browser doesn't load anything from the internet.
 - If the main model declines a request, the SDK retries it on a fallback model (`fallbackModel`, Claude Opus 4.8 by default). That retry also goes only to your endpoint.
@@ -127,6 +157,15 @@ pnpm typecheck
 pnpm test
 pnpm build
 ```
+
+`pnpm dev` reads the same `.env.local` and `.env` files. `pnpm test` never reads them; the tests talk to servers they start themselves.
+
+### Testing against a local proxy
+
+1. Start your proxy's development server.
+2. Set `HARNESS_BASE_URL=http://localhost:<port>` in `.env.local`. Plain `http://` is allowed for `localhost` and `127.0.0.1` only.
+3. Run `pnpm dev --models` to list the models it accepts.
+4. Run `pnpm dev -C ../some-project "say hello"` to send one prompt.
 
 ## License
 

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import https from "node:https";
-import { CONFIG_PATH, DEFAULT_PRICES, loadConfig, saveConfig, type Config } from "../src/config.ts";
+import { CONFIG_PATH, DEFAULT_PRICES, loadConfig, loadEnvFiles, saveConfig, type Config } from "../src/config.ts";
 import { costOf, costReport, recordUsage, spentToday } from "../src/cost.ts";
 import { installNetGuard, hostFromConnectArguments, BlockedConnectionError } from "../src/netguard.ts";
 import { detectStack } from "../src/prompts.ts";
@@ -146,6 +146,24 @@ test("config merges the saved file with defaults and environment overrides", () 
   assert.throws(() => loadConfig(), /Could not parse/);
   fs.rmSync(CONFIG_PATH);
   for (const name of overrides) delete process.env[name];
+});
+
+test("settings come from .env.local, then .env, unless the environment already has them", () => {
+  const settings = ["HARNESS_BASE_URL", "HARNESS_API_KEY_COMMAND", "HARNESS_TOKEN_REFRESH_COMMAND", "ANTHROPIC_API_KEY"];
+  for (const name of settings) delete process.env[name];
+  const checkout = temporaryProject();
+  loadEnvFiles(checkout);
+  assert.equal(loadConfig().baseURL, undefined);
+  fs.writeFileSync(path.join(checkout, ".env"), ["HARNESS_BASE_URL=https://from-env.example.test", "HARNESS_API_KEY_COMMAND=key-command-from-env", "ANTHROPIC_API_KEY=key-from-env", ""].join("\n"));
+  fs.writeFileSync(path.join(checkout, ".env.local"), [`HARNESS_API_KEY_COMMAND="jq -r '.token' ~/token.json"`, "HARNESS_TOKEN_REFRESH_COMMAND=refresh-from-env-local", ""].join("\n"));
+  process.env.HARNESS_TOKEN_REFRESH_COMMAND = "refresh-from-environment";
+  loadEnvFiles(checkout);
+  const config = loadConfig();
+  assert.deepEqual(
+    [config.baseURL, config.apiKeyCommand, config.tokenRefreshCommand, process.env.ANTHROPIC_API_KEY],
+    ["https://from-env.example.test", "jq -r '.token' ~/token.json", "refresh-from-environment", "key-from-env"],
+  );
+  for (const name of settings) delete process.env[name];
 });
 
 test("usage is recorded per model iteration and totalled for today", () => {
